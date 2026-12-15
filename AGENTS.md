@@ -15,7 +15,7 @@ Part 1 is for building UI with StarUI. Part 2 is for working on StarUI itself.
 
 - `mod_info.json` dependencies: `staruilib`, `lw_lazylib` (runtime Kotlin stdlib) and `patchlib`.
 - Compile against `jars/StarUILib.jar`, the game's API jars and LazyLib. The runtime Kotlin stdlib is LazyLib's
-  (LazyLib 3.1: **2.4.21**), so compile with Kotlin 2.3 or newer and `-api-version` 2.4 at most. The release's
+  (LazyLib 3.0: **2.1.20**), so compile with Kotlin 2.0 or newer and `-api-version` 2.1 at most. The release's
   jar carries the library's sources (the KDoc) next to its classes.
 - Imports live in five packages: `org.starficz.starui` (`Size`, `Axis`, `Alignment`, `TextAlign`, `TextOverflow`,
   `VGrow`/`HGrow`, `ContentScale`, `Overflow`, `Anchor`, `UIState`, `mutableStateOf`, `StarUITheme`, `StarUIManager`,

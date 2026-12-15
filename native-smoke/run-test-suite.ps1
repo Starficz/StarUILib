@@ -94,7 +94,7 @@ foreach ($extra in ($ExtraSources -split ',' | ForEach-Object { $_.Trim() } | Wh
 }
 $argFile = Join-Path $Work 'kotlinc.args'
 $cp = (@("$Work\support") + $GameJars + $LibJars) -join ';'
-$ktArgs = @('-no-stdlib', '-no-reflect', '-jvm-target', '1.8', '-api-version', '2.1', '-language-version', '2.2',
+$ktArgs = @('-no-stdlib', '-no-reflect', '-jvm-target', '1.8', '-api-version', '2.1', '-language-version', '2.1',
     '-module-name', 'StarUILib', '-nowarn', '-cp', $cp, '-d', "$Work\classes") + $ktSources
 ($ktArgs | ForEach-Object { '"' + ($_ -replace '\\', '/') + '"' }) | Set-Content -Encoding ASCII -LiteralPath $argFile
 & $Java -Xmx2g "-Dkotlin.home=$KotlinHome" -cp (Join-Path $KLib 'kotlin-preloader.jar') org.jetbrains.kotlin.preloading.Preloader `

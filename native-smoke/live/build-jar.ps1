@@ -52,7 +52,7 @@ New-Item -ItemType Directory -Force -Path "$Work\classes" | Out-Null
 $sources = @((Join-Path $Project 'src'), (Join-Path $Here 'kotlin') | ForEach-Object {
     Get-ChildItem -LiteralPath $_ -Recurse -Filter *.kt -File } | ForEach-Object { $_.FullName })
 $argFile = Join-Path $Work 'kotlinc.args'
-$ktArgs = @('-no-stdlib', '-no-reflect', '-jvm-target', '1.8', '-api-version', '2.1', '-language-version', '2.2',
+$ktArgs = @('-no-stdlib', '-no-reflect', '-jvm-target', '1.8', '-api-version', '2.1', '-language-version', '2.1',
     '-module-name', 'StarUILib', '-nowarn', '-cp', (($GameJars + $LibJars) -join ';'), '-d', "$Work\classes") + $sources
 ($ktArgs | ForEach-Object { '"' + ($_ -replace '\\', '/') + '"' }) | Set-Content -Encoding ASCII -LiteralPath $argFile
 Write-Host "kotlinc StarUILib + live helpers ($($sources.Count) files)"

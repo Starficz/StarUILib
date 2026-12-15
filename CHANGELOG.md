@@ -1,5 +1,9 @@
 # StarUILib changelog
 
+## 1.0.0-alpha.4
+
+- Changed the LazyLib dependency in `mod_info.json` from 3.1.0 to 3.0.0 (and targeted Kotlin 2.1 to match).
+
 ## 1.0.0-alpha.3
 
 Drop-in fix for 1.0.0-alpha.2 (no API or binary changes; dependent mods do not need a rebuild).

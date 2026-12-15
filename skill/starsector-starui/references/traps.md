@@ -124,8 +124,8 @@ For `Modifier.onRender` / `onRenderBelow`.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `NoSuchMethodError` from `kotlin.*` | Compiled against a newer stdlib than LazyLib's (3.1: 2.4.21) | `-api-version 2.4` or lower |
-| "metadata version 2.4.0, can read up to 2.3.0" | Compiler older than 2.3 | Kotlin 2.3+ |
+| `NoSuchMethodError` from `kotlin.*` | Compiled against a newer stdlib than LazyLib's (3.0: 2.1.20) | `-api-version 2.1` or lower |
+| "metadata version 2.1.0, can read up to 2.0.0" | Compiler older than 2.0 | Kotlin 2.0+ |
 | "unresolved reference 'lwjgl'" / "cannot access class 'Logger'" | Game jars missing | `lwjgl.jar`, `lwjgl_util.jar`, `log4j-1.2.9.jar` ([setup.md](setup.md#compiling)) |
 | `SecurityException` on reflection | The script loader refuses `java.lang.reflect` | API or StarUI's toolkit; else the allowed route (`starsector-knowledge` `docs/ui/attach-reflection.md`) |
 | `.sortBy` as a lambda argument does not compile | It is a fluent call | `column("Cost") { "${it.cost}" }.sortBy { it.cost }` |

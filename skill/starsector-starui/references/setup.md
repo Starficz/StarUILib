@@ -23,13 +23,13 @@ StarUI needs LazyLib (the Kotlin runtime) and PatchLib (its hooks); the player i
   `lwjgl.jar`, `lwjgl_util.jar` for GL and `Keyboard`; `log4j-1.2.9.jar` for `Global.getLogger`; `json.jar`) and
   LazyLib's (runtime: `mods/LazyLib/jars/internal/Kotlin-Runtime.jar`; the folder may be `LazyLib-3.0.0` etc.: use
   the user's). `mods/PatchLib/jars/PatchLibAPI.jar` only for your own hooks (`inject`).
-- **Kotlin**: LazyLib 3.1 runs 2.4.21. Compiler **2.3 or newer** (StarUI and LazyLib carry 2.4 metadata; older stops
-  with "metadata version 2.4.0, can read up to 2.3.0"). `-api-version` at most 2.4.
+- **Kotlin**: LazyLib 3.0 runs 2.1.20. Compiler **2.0 or newer** (StarUI and LazyLib carry 2.1 metadata; older stops
+  with "metadata version 2.1.0, can read up to 2.0.0"). `-api-version` at most 2.1.
 - Never bundle StarUI's classes or a Kotlin stdlib in the mod's jar.
 
 ### With Gradle
 
-Tested with Gradle 8.13, Kotlin plugin 2.4.21. `gradle.properties`:
+Tested with Gradle 8.13, Kotlin plugin 2.1.20. `gradle.properties`:
 
 ```properties
 # the game runs LazyLib's Kotlin stdlib: compile against it, never bundle one
@@ -43,7 +43,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
-    kotlin("jvm") version "2.4.21"   // 2.3 or newer reads StarUI's and LazyLib's Kotlin 2.4 metadata
+    kotlin("jvm") version "2.1.20"   // 2.0 or newer reads StarUI's and LazyLib's Kotlin 2.1 metadata
 }
 
 repositories { mavenCentral() }
@@ -57,7 +57,7 @@ dependencies {
     compileOnly(files(
         "$core/starfarer.api.jar", "$core/lwjgl.jar", "$core/lwjgl_util.jar", "$core/log4j-1.2.9.jar", "$core/json.jar",
         "$mods/LazyLib/jars/LazyLib.jar", "$mods/LazyLib/jars/LazyLib-Kotlin.jar",
-        "$mods/LazyLib/jars/internal/Kotlin-Runtime.jar",   // the Kotlin stdlib the game runs (LazyLib 3.1: 2.4.21)
+        "$mods/LazyLib/jars/internal/Kotlin-Runtime.jar",   // the Kotlin stdlib the game runs (LazyLib 3.0: 2.1.20)
         "$mods/StarUILib/jars/StarUILib.jar",
         // "$mods/PatchLib/jars/PatchLibAPI.jar",           // only for your own PatchLib hooks (inject)
     ))
@@ -66,8 +66,8 @@ dependencies {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
-        apiVersion.set(KotlinVersion.KOTLIN_2_4)        // no stdlib calls newer than LazyLib's runtime
-        languageVersion.set(KotlinVersion.KOTLIN_2_4)
+        apiVersion.set(KotlinVersion.KOTLIN_2_1)        // no stdlib calls newer than LazyLib's runtime
+        languageVersion.set(KotlinVersion.KOTLIN_2_1)
     }
 }
 java { targetCompatibility = JavaVersion.VERSION_17; sourceCompatibility = JavaVersion.VERSION_17 }
@@ -78,8 +78,8 @@ tasks.jar {
 }
 ```
 
-`gradle jar` writes `jars/MyMod.jar`. Depend on `lw_lazylib` 3.1 in `mod_info.json`
-(`"version": {"major": "3", "minor": "1", "patch": "0"}`) so older LazyLibs are told to update.
+`gradle jar` writes `jars/MyMod.jar`. Depend on `lw_lazylib` 3.0 in `mod_info.json`
+(`"version": {"major": "3", "minor": "0", "patch": "0"}`) so older LazyLibs are told to update.
 
 ### A Java mod
 

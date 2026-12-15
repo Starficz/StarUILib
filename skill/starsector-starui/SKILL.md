@@ -11,7 +11,7 @@ no virtual tree. Layout, input, rendering and updates are added through PatchLib
 
 ## Version
 
-**StarUI 1.0.0-alpha.3** (API may change) for **Starsector 0.98.5a-RC6**. Name both versions in your first reply.
+**StarUI 1.0.0-alpha.4** (API may change) for **Starsector 0.98.5a-RC6**. Name both versions in your first reply.
 Check `version` in `mods/StarUILib/mod_info.json` (ask for the game folder; never search the disk); if it
 differs, the install wins: read signatures from its jar or sources. Numbers marked "(engine)" were measured on
 0.98a-RC8: check with one capture.
@@ -125,7 +125,7 @@ StarUI:
 18. **No obfuscated names** in imports, casts, reflection strings or PatchLib matchers.
 19. **Build it in StarUI.** `TooltipMakerPanel` only when truly simplest (a mod's helper that fills a tooltip); hover
     tooltips are `Modifier.tooltip { }`; never `createUIElement` / `addUIElement` by hand.
-20. **Kotlin against LazyLib's runtime** (LazyLib 3.1: 2.4.21): compiler 2.3+, `-api-version` at most 2.4.
+20. **Kotlin against LazyLib's runtime** (LazyLib 3.0: 2.1.20): compiler 2.0+, `-api-version` at most 2.1.
 21. **Seen in game, or not done.** Never "tested" for code that only compiled.
 
 ## Where to look
