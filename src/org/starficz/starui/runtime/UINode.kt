@@ -80,9 +80,16 @@ internal class UINode {
  * Lookups go through weak indexes whose values are weak too, so they keep nothing alive: one for every node, and a
  * small one for the leaves that have a plugin, which the lifecycle hooks look up on every vanilla component.
  */
+/**
+ * Marker for StarUI objects placed in vanilla's per-component object store (`addListener` / `ObjectRepository`).
+ * Vanilla's `ObjectRepository.readResolve()` classifies every entry and throws on `null`, so XStream replaces any
+ * [VanillaStoreEntry] with a plain `java.lang.Object` instead of `null`.
+ */
+internal interface VanillaStoreEntry
+
 internal object NodeStore {
     /** What sits in a vanilla component's store: the node, under a class only StarUI knows. */
-    internal class Holder(val node: UINode)
+    internal class Holder(val node: UINode) : VanillaStoreEntry
 
     private val index = WeakHashMap<UIComponentAPI, WeakReference<UINode>>()
     /** The leaves that have a plugin (few): what the lifecycle hooks look up, for every vanilla component they see. */
@@ -117,7 +124,7 @@ internal object NodeStore {
     }
 
     /** Puts [value] in [component]'s own vanilla store; false when its class has none (labels). */
-    fun putInStore(component: UIComponentAPI, value: Any): Boolean {
+    fun putInStore(component: UIComponentAPI, value: VanillaStoreEntry): Boolean {
         val target = component.actual
         val store = storeOf(target) ?: return false
         store.add.invoke(target, value)

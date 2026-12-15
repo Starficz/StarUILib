@@ -358,12 +358,20 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
      * patch sees both overloads, so the same event objects arrive twice. The engine creates new event objects on
      * every poll, so an event already seen here is the same dispatch, not a new one.
      */
+    @Transient
     private var lastHandledEvents: MutableSet<InputEventAPI> = identitySet()
     /** The set the next call fills, swapped with [lastHandledEvents] (two kept sets, nothing made per call). */
+    @Transient
     private var spareHandledEvents: MutableSet<InputEventAPI> = identitySet()
 
     private fun identitySet(): MutableSet<InputEventAPI> =
         java.util.Collections.newSetFromMap(java.util.IdentityHashMap<InputEventAPI, Boolean>())
+
+    private fun readResolve(): Any {
+        if ((lastHandledEvents as Any?) == null) lastHandledEvents = identitySet()
+        if ((spareHandledEvents as Any?) == null) spareHandledEvents = identitySet()
+        return this
+    }
 
     internal fun runLayout() {
         // A node its parent lays out never lays itself out: it does not know the room its parent gives it (measuring

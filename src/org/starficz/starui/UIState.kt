@@ -83,9 +83,22 @@ class UIState<T>(initialValue: T) {
         value = newValue
     }
 
-    internal val observers = mutableListOf<WeakReference<(T) -> Unit>>()
-    internal val strongObservers = mutableListOf<(T) -> Unit>()
-    internal val scopeSubscribers = mutableListOf<WeakReference<Scope>>()
+    @Transient
+    internal var observers = mutableListOf<WeakReference<(T) -> Unit>>()
+        private set
+    @Transient
+    internal var strongObservers = mutableListOf<(T) -> Unit>()
+        private set
+    @Transient
+    internal var scopeSubscribers = mutableListOf<WeakReference<Scope>>()
+        private set
+
+    private fun readResolve(): Any {
+        if ((observers as Any?) == null) observers = mutableListOf()
+        if ((strongObservers as Any?) == null) strongObservers = mutableListOf()
+        if ((scopeSubscribers as Any?) == null) scopeSubscribers = mutableListOf()
+        return this
+    }
 
     internal fun subscribe(scope: WeakReference<Scope>) {
         scopeSubscribers.add(scope)

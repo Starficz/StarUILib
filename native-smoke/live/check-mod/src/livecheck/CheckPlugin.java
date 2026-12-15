@@ -15,6 +15,10 @@ public class CheckPlugin extends BaseModPlugin {
         if (group != null && java.util.Arrays.asList(group.split(",")).contains("screens")) {
             org.starficz.starui.livecheck.LiveScreens.register();
         }
+        if (group != null && java.util.Arrays.asList(group.split(",")).contains("xstream_leak")
+                && !Boolean.getBoolean("live.xstream.reloadOnly")) {
+            org.starficz.starui.livecheck.LiveXStream.initAtApplicationLoad();
+        }
     }
 
     @Override

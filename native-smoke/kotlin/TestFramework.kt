@@ -255,6 +255,7 @@ object StarUITestSuite {
         registerSkillIconTests()
         registerHoloTests()
         registerLeakTests()
+        registerSerializationTests()
         registerLongListPerfTests()
         registerPerfTests()   // last: it registers 20 permanent dynamic injections
     }

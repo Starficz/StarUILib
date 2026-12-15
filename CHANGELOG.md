@@ -1,5 +1,18 @@
 # StarUILib changelog
 
+## 1.0.0-alpha.3
+
+Drop-in fix for 1.0.0-alpha.2 (no API or binary changes; dependent mods do not need a rebuild).
+
+Fixed:
+
+- Campaign saves no longer break on load when vanilla or another mod retains a live UI panel in the save graph.
+  All StarUILib runtime objects (plugins, nodes, layers, injections, scopes, handled input events) are now transient
+  in XStream and omitted from saves—avoiding save bloat, XML errors from held control-key events like Escape, and
+  missing-class errors if StarUILib is later removed.
+- `UIState` marks its observer and subscriber lists transient and re-initializes them on load, so a `UIState`
+  stored in campaign save data persists only its value.
+
 ## 1.0.0-alpha.2
 
 Second alpha: the API may still change before 1.0.0.

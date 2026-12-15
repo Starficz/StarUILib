@@ -17,10 +17,7 @@ import org.starficz.starui.components.Box
 import org.starficz.starui.modifier.Modifier
 import org.starficz.starui.modifier.anchor
 import org.starficz.starui.modifier.plugin
-import org.starficz.starui.runtime.NodeStore
-import org.starficz.starui.runtime.Scope
-import org.starficz.starui.runtime.StarUIContext
-import org.starficz.starui.runtime.StarUIPanelPlugin
+import org.starficz.starui.runtime.*
 import org.starficz.starui.vanilla.getChildrenNonCopy
 import java.lang.ref.WeakReference
 
@@ -267,7 +264,7 @@ internal object Layers {
     internal var testHost: UIPanelAPI? = null
 
     /** The layers open on one screen panel, in the order they opened; kept in the panel's own store. */
-    internal class Stack {
+    internal class Stack : VanillaStoreEntry {
         val layers = ArrayList<StarUILayer>()
         var wasPaused = false
         /** The toasts' layer while toasts show: kept above every other layer. */

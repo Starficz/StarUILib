@@ -1,10 +1,13 @@
 package org.starficz.starui.internal
 
 import com.fs.starfarer.api.BaseModPlugin
+import com.thoughtworks.xstream.XStream
 import org.starficz.starui.StarUIManager
 
 
 internal class ModPlugin : BaseModPlugin() {
+    override fun configureXStream(x: XStream) = configureStarUIXStream(x)
+
     // the core tabs' panels come through the API's tab listener; the other screens through hooks (patches/)
     override fun onGameLoad(newGame: Boolean) = StarUIManager.initAtGameLoad()
 

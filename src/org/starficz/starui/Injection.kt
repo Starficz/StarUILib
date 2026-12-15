@@ -10,6 +10,7 @@ import org.starficz.starui.runtime.NodeStore
 import org.starficz.starui.runtime.Scope
 import org.starficz.starui.runtime.StarUIContext
 import org.starficz.starui.runtime.StarUIPanelPlugin
+import org.starficz.starui.runtime.VanillaStoreEntry
 import org.starficz.starui.runtime.nodeFor
 import org.starficz.starui.vanilla.applyAnchor
 import java.lang.ref.WeakReference
@@ -132,7 +133,7 @@ internal object Injections {
     }
 
     /** A panel's injections by key: in the panel's own vanilla store (see [NodeStore]), so it lives as long as the panel. */
-    internal class Records {
+    internal class Records : VanillaStoreEntry {
         val entries = LinkedHashMap<String, Entry>()
     }
 

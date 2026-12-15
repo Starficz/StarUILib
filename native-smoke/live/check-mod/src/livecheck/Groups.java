@@ -25,6 +25,9 @@ public final class Groups {
                 case "layers":
                     all.addAll(LayerChecks.steps());
                     break;
+                case "xstream_leak":
+                    all.addAll(XStreamLeakChecks.steps());
+                    break;
                 default:
                     throw new IllegalArgumentException("Unknown group " + one);
             }
