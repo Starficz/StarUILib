@@ -17,6 +17,7 @@ Stops when a source file is newer than jars/StarUILib.jar: rebuild the jar in In
 import io
 import json
 import os
+import subprocess
 import sys
 import zipfile
 
@@ -50,9 +51,24 @@ def walk(folder):
                 yield os.path.join(dirpath, name)
 
 
-def check_jar_fresh():
+def check_jar_fresh(ci=False):
     if not os.path.isfile(JAR):
         fail("jars/StarUILib.jar is missing: build it in IntelliJ")
+    if ci:
+        jar_commit = subprocess.check_output(
+            ["git", "log", "-1", "--format=%H", "--", "jars/StarUILib.jar"], cwd=ROOT, text=True
+        ).strip()
+        src_commit = subprocess.check_output(
+            ["git", "log", "-1", "--format=%H", "--", "src"], cwd=ROOT, text=True
+        ).strip()
+        if not jar_commit:
+            fail("jars/StarUILib.jar has no git history")
+        if src_commit and subprocess.call(
+            ["git", "merge-base", "--is-ancestor", src_commit, jar_commit], cwd=ROOT
+        ) != 0:
+            fail("src/ was changed in a newer commit (%s) than jars/StarUILib.jar (%s): rebuild the jar"
+                 % (src_commit[:7], jar_commit[:7]))
+        return
     built = os.path.getmtime(JAR)
     newer = [p for p in walk("src") if p.endswith((".kt", ".java")) and os.path.getmtime(p) > built]
     if newer:
@@ -84,7 +100,8 @@ def jar_with_sources():
 
 
 def main():
-    check_jar_fresh()
+    ci = "--ci" in sys.argv[1:]
+    check_jar_fresh(ci=ci)
     entries = [os.path.join(ROOT, f) for f in FILES]
     for f in entries:
         if not os.path.isfile(f):

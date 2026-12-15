@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify version metadata and extract release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+
+          tag = os.environ["TAG"]
+          if not tag.startswith("v"):
+              sys.exit(f"Tag must start with 'v': {tag}")
+          tag_ver = tag[1:]
+
+          def load_json(path):
+              with open(path, encoding="utf-8") as f:
+                  text = "\n".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#"))
+              return json.loads(text)
+
+          mod_ver = load_json("mod_info.json")["version"]
+          mv = load_json("staruilib.version")["modVersion"]
+          vfile_ver = f"{mv['major']}.{mv['minor']}.{mv['patch']}"
+
+          if mod_ver != tag_ver:
+              sys.exit(f"mod_info.json version ({mod_ver}) != tag ({tag_ver})")
+          if vfile_ver != tag_ver:
+              sys.exit(f"staruilib.version ({vfile_ver}) != tag ({tag_ver})")
+
+          with open("CHANGELOG.md", encoding="utf-8") as f:
+              changelog = f.read()
+          m = re.search(
+              r"^## " + re.escape(tag_ver) + r"\s*\n(.*?)(?=^## |\Z)",
+              changelog,
+              flags=re.MULTILINE | re.DOTALL,
+          )
+          if not m or not m.group(1).strip():
+              sys.exit(f"CHANGELOG.md has no '## {tag_ver}' section")
+          with open("release-notes.md", "w", encoding="utf-8") as out:
+              out.write(m.group(1).strip() + "\n")
+
+          print(f"Verified {tag} (mod_info.json={mod_ver}, staruilib.version={vfile_ver})")
+          PY
+
+      - name: Pack StarUILib.zip
+        run: python3 release.py --ci
+
+      - name: Create draft release and upload StarUILib.zip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/StarUILib.zip --clobber
+            gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" release/StarUILib.zip \
+              --title "$TAG" \
+              --notes-file release-notes.md \
+              --draft
+          fi
+
+      - name: Publish release as latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false --prerelease=false --latest
+
+      - name: Verify /releases/latest/download/StarUILib.zip
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          url="https://github.com/${REPO}/releases/latest/download/StarUILib.zip"
+          for i in $(seq 1 10); do
+            loc=$(curl -sSI "$url" | awk -F': ' 'tolower($1)=="location"{print $2}' | tr -d '\r')
+            echo "Attempt $i: $url -> $loc"
+            if [[ "$loc" == *"/releases/download/${TAG}/StarUILib.zip"* ]]; then
+              curl -fsSL -o /dev/null "$url"
+              echo "Verified live asset for $TAG"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::/releases/latest/download/StarUILib.zip did not resolve to $TAG"
+          exit 1
+
+      - name: Fast-forward master to release tag
+        run: |
+          git fetch origin refs/heads/master:refs/remotes/origin/master
+          if git merge-base --is-ancestor origin/master HEAD; then
+            git push origin HEAD:refs/heads/master
+            echo "Fast-forwarded master to $(git rev-parse --short HEAD)"
+          else
+            echo "::notice::origin/master is not an ancestor of ${GITHUB_REF_NAME}; skipping master fast-forward"
+          fi
