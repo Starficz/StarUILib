@@ -18,8 +18,10 @@ import org.starficz.starui.vanilla.VanillaColors
 private const val FILE = "VanillaPages.kt"
 
 // snippet: cargo
-private val cargo = Global.getFactory().createCargo(true).apply {
-    addSupplies(120f); addFuel(300f); addCrew(50); addCommodity("metals", 40f); addCommodity("heavy_machinery", 15f)
+private val cargo by lazy {
+    Global.getFactory().createCargo(true).apply {
+        addSupplies(120f); addFuel(300f); addCrew(50); addCommodity("metals", 40f); addCommodity("heavy_machinery", 15f)
+    }
 }
 private val cargoVersion = UIState(0)
 // end snippet
@@ -113,15 +115,16 @@ private val stats = Page("Vanilla parts", "Stats and values",
     }
 
     card("SkillIcon", "skill-icon",
-        "Vanilla's framed skill icon on its own: not learned, learned, elite, thin; any size.") {
+        "Vanilla's framed skill icon on its own: not learned, learned, elite, thin; any size, with optional vanilla skill tooltips (title-screen safe).") {
         // snippet: skill-icon
         Row(spacing = 6f, verticalAlignment = Alignment.CenterVertically) {
-            SkillIcon("helmsmanship", learned = false)
-            SkillIcon("helmsmanship")
-            SkillIcon("helmsmanship", elite = true)
-            SkillIcon("target_analysis", Size.exact(28f, 28f), thinBorder = true)
+            SkillIcon("helmsmanship", learned = false, tooltip = SkillTooltip.Officer)
+            SkillIcon("helmsmanship", tooltip = SkillTooltip.Officer)
+            SkillIcon("helmsmanship", elite = true, tooltip = SkillTooltip.Officer)
+            SkillIcon("damage_control", tooltip = SkillTooltip.Full)
+            SkillIcon("target_analysis", Size.exact(28f, 28f), thinBorder = true, tooltip = SkillTooltip.Officer)
             SkillIcon("point_defense", Size.exact(64f, 64f), elite = true,
-                modifier = Modifier.tooltip("Point Defense, elite"))
+                modifier = Modifier.tooltip("Point Defense, elite (custom tooltip override)"))
         }
         // end snippet
     }
@@ -144,16 +147,18 @@ private val fleetAndCargo = Page("Vanilla parts", "Fleet and cargo",
 
     card("CargoList", "cargo",
         "Each stack's icon, name and quantity; two columns from 330 wide. Change the cargo, then a state, to show it.") {
-        // snippet: cargo
-        Row(spacing = 4f) {
-            Button("+50 supplies") { cargo.addSupplies(50f); cargoVersion.value++ }
-            Button("+5 marines") { cargo.addMarines(5); cargoVersion.value++ }
-            Button("Empty") { cargo.clear(); cargoVersion.value++ }
+        campaignOnly {
+            // snippet: cargo
+            Row(spacing = 4f) {
+                Button("+50 supplies") { cargo.addSupplies(50f); cargoVersion.value++ }
+                Button("+5 marines") { cargo.addMarines(5); cargoVersion.value++ }
+                Button("Empty") { cargo.clear(); cargoVersion.value++ }
+            }
+            cargoVersion.value // read, so this builder runs again when the cargo changes
+            CargoList(cargo, Size.fillMaxWidth())
+            CargoList(cargo, Size.mixed(Axis.Exact(200f), Axis.WrapContent), Modifier.background(INSET), max = 3)
+            // end snippet
         }
-        cargoVersion.value // read, so this builder runs again when the cargo changes
-        CargoList(cargo, Size.fillMaxWidth())
-        CargoList(cargo, Size.mixed(Axis.Exact(200f), Axis.WrapContent), Modifier.background(INSET), max = 3)
-        // end snippet
     }
 }
 

@@ -3,17 +3,26 @@
 // Column/Row returns from layout before sizing itself.
 // Compiled in the same Kotlin module as the framework (run-test-suite.ps1), so `internal` members are reachable.
 
+import com.fs.starfarer.api.Global
 import com.fs.starfarer.api.ui.ButtonAPI
 import com.fs.starfarer.api.ui.CustomPanelAPI
 import com.fs.starfarer.api.ui.LabelAPI
 import com.fs.starfarer.api.ui.UIComponentAPI
 import org.starficz.starui.Anchor
 import org.starficz.starui.components.*
+import org.starficz.starui.inject
+import org.starficz.starui.Injections
 import org.starficz.starui.modifier.*
+import org.starficz.starui.removeInjection
+import org.starficz.starui.runtime.nodeOf
 import org.starficz.starui.Size
 import org.starficz.starui.UIState
+import org.starficz.starui.vanilla.children
+import org.starficz.starui.vanilla.hasTooltip
 import org.starficz.starui.vanilla.ReflectionUtils.invoke
+import org.starficz.starui.vanilla.VanillaClasses
 import java.awt.Color
+import java.lang.ref.WeakReference
 
 private val FIX_BG = Color(30, 40, 30)
 
@@ -21,6 +30,15 @@ private fun at(x: Float, y: Float) = Modifier.anchor(Anchor.inside.topLeft.ofPar
 
 /** Non-null while vanilla holds a tooltip for the component (one slot per component; labels and panels alike). */
 private fun UIComponentAPI.vanillaTooltip(): Any? = invoke("getTooltipLogic")
+
+private fun createClearedAbandonedHost(): WeakReference<CustomPanelAPI> {
+    val host = Global.getSettings().createCustom(200f, 60f, null)
+    host.inject("fix:abandoned-host", Size.exact(200f, 60f)) {
+        Text("abandoned")
+    }
+    host.clearChildren()
+    return WeakReference(host)
+}
 
 private fun TestContext.clickOn(c: UIComponentAPI) {
     Input.sendList(root, Input.move(c.cx, c.cy))
@@ -121,5 +139,133 @@ fun registerReviewFixTests() {
         frame()
         near(col.h, 0f, "an emptied wrap Column shrinks to nothing")
         near(col.w, 0f, "in both directions")
+    }
+
+    StarUITestSuite.group("fix-tooltip-disposal-and-reuse") {
+        // (a) Disposing a component via scope rebuild while its tooltip is actively showing detaches the tooltip
+        val showRow = UIState(true)
+        lateinit var row: CustomPanelAPI
+        root.Column(Size.wrapContent(), at(40f, 40f).background(FIX_BG)) {
+            if (showRow.value) {
+                row = Row(Size.exact(140f, 24f), Modifier.tooltip("row tip")) { Text("Hover me") }
+            }
+        }
+        frame()
+        row.invoke("showTooltip", null)
+        frame()
+        val rowTip = row.invoke("getTooltip") as? UIComponentAPI
+        expect(rowTip != null && rowTip.parent === root, "active row tooltip is mounted on root")
+
+        showRow.value = false
+        frame()
+        expect(rowTip?.parent == null && rowTip !in root.children, "disposing row detaches active tooltip from root")
+        expect(!row.hasTooltip(), "and clears vanilla tooltip logic on the disposed row")
+
+        // (a2) Disposing via removeInjection also detaches an active descendant tooltip
+        val host = Global.getSettings().createCustom(200f, 60f, null)
+        root.addComponent(host).inTL(40f, 100f)
+        lateinit var injectedChild: CustomPanelAPI
+        host.inject("fix:tooltip-inject", Size.exact(200f, 60f)) {
+            injectedChild = Row(Size.exact(140f, 24f), Modifier.tooltip("injected tip")) { Text("Injected") }
+        }
+        frame()
+        injectedChild.invoke("showTooltip", null)
+        frame()
+        val injectedTip = injectedChild.invoke("getTooltip") as? UIComponentAPI
+        expect(injectedTip != null && injectedTip.parent === root, "active injected tooltip is mounted on root")
+
+        host.removeInjection("fix:tooltip-inject")
+        frame()
+        expect(injectedTip?.parent == null && injectedTip !in root.children, "removeInjection detaches active descendant tooltip")
+        expect(!injectedChild.hasTooltip(), "and clears vanilla tooltip logic on the injected child")
+
+        // (b) Rebuilding a reused component while its tooltip is showing updates in place without orphaning a second tooltip
+        val tick = UIState(0)
+        lateinit var reusedRow: CustomPanelAPI
+        root.Column(Size.wrapContent(), at(40f, 180f).background(FIX_BG)) {
+            reusedRow = Row(Size.exact(160f, 24f), Modifier.tooltip("tick ${tick.value}")) { Text("Reuse ${tick.value}") }
+        }
+        frame()
+        reusedRow.invoke("showTooltip", null)
+        frame()
+        val reusedTipBefore = reusedRow.invoke("getTooltip") as? UIComponentAPI
+        val rootChildrenBefore = root.children.size
+        expect(reusedTipBefore != null && reusedTipBefore.parent === root, "reused row tooltip is showing on root")
+
+        tick.value = 1
+        frame()
+        val reusedTipAfter = reusedRow.invoke("getTooltip") as? UIComponentAPI
+        expect(reusedTipAfter === reusedTipBefore, "rebuild reuses the same StarUITooltip instance in place")
+        expect(reusedTipBefore?.parent === root, "showing tooltip stays mounted without flickering closed")
+        expect(root.children.size == rootChildrenBefore, "no orphaned second tooltip added to root (${root.children.size} vs $rootChildrenBefore)")
+
+        // (c) LabelAPI (which lacks vanilla getTooltip() and V.reset() on setTooltip(0f, null)) also detaches cleanly
+        val showLabel = UIState(true)
+        lateinit var tipLabel: LabelAPI
+        root.Column(Size.wrapContent(), at(40f, 230f).background(FIX_BG)) {
+            if (showLabel.value) {
+                tipLabel = Text("Label with tip", modifier = Modifier.tooltip("label tooltip"))
+            }
+        }
+        frame()
+        tipLabel.invoke("showTooltip", null)
+        frame()
+        val labelTip = nodeOf(tipLabel)?.tooltipRecord?.activeTooltipRef?.get()
+        expect(labelTip != null && labelTip.parent === root, "active LabelAPI tooltip is mounted on root")
+
+        showLabel.value = false
+        frame()
+        expect(labelTip?.parent == null && labelTip !in root.children, "disposing LabelAPI detaches its active tooltip from root")
+        expect(!tipLabel.hasTooltip(), "and clears tooltip logic on the disposed LabelAPI")
+        expect(nodeOf(tipLabel) == null, "and releases its UINode cleanly")
+    }
+
+    StarUITestSuite.group("fix-injections-pending-clears-after-gc") {
+        // An injected host cleared on teardown and GC'd without rendering again must not latch Injections.hasPending true forever.
+        val hostRef = createClearedAbandonedHost()
+        expect(Injections.hasPending, "clearing a host with a live injection sets Injections.hasPending")
+
+        for (i in 0 until 10) {
+            if (hostRef.get() == null) break
+            System.gc()
+            System.runFinalization()
+            Thread.sleep(20)
+        }
+        expect(hostRef.get() == null, "abandoned cleared host is garbage collected")
+
+        // Rendering any other panel must expunge the GC'd entry and clear the volatile latch back to false.
+        frame()
+        expect(!Injections.hasPending, "Injections.hasPending clears back to false after another panel renders")
+
+        // Sanity check: a live cleared host still rebuilds its injection on its own next render and then clears hasPending.
+        val liveHost = Global.getSettings().createCustom(200f, 60f, null)
+        root.addComponent(liveHost).inTL(40f, 40f)
+        var builds = 0
+        liveHost.inject("fix:live-host", Size.exact(200f, 60f)) {
+            builds++
+            Text("build $builds")
+        }
+        frame()
+        expect(builds == 1, "live host builds its injection initially (builds=$builds)")
+        liveHost.clearChildren()
+        expect(Injections.hasPending, "clearing live host marks Injections.hasPending")
+        frame()
+        expect(builds == 2, "live host rebuilds its injection on next render (builds=$builds)")
+        expect(!Injections.hasPending, "and clears Injections.hasPending once rebuilt")
+    }
+
+    StarUITestSuite.group("fix-vanilla-classes-starsector-only-scan") {
+        expect(
+            VanillaClasses.hasShipPreview && VanillaClasses.shipPreviewForMember != null && VanillaClasses.shipPreviewWithStyle != null,
+            "VanillaClasses finds ship preview class and constructors with excludeModClasses = true"
+        )
+        expect(
+            VanillaClasses.hasSkillIcon && VanillaClasses.skillIconConstructor != null,
+            "VanillaClasses finds skill icon class and constructor with excludeModClasses = true"
+        )
+        expect(
+            VanillaClasses.hasHolo && VanillaClasses.holoConstructor != null,
+            "VanillaClasses finds holo class and constructor with excludeModClasses = true"
+        )
     }
 }

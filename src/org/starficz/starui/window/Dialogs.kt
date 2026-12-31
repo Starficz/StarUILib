@@ -10,6 +10,7 @@ import org.starficz.starui.Alignment
 import org.starficz.starui.Axis
 import org.starficz.starui.Size
 import org.starficz.starui.StarUIDsl
+import org.starficz.starui.StarUITheme
 import org.starficz.starui.TextAlign
 import org.starficz.starui.requestLayout
 import org.starficz.starui.toNodeSize
@@ -17,7 +18,9 @@ import org.starficz.starui.components.Box
 import org.starficz.starui.components.Button
 import org.starficz.starui.components.Holo
 import org.starficz.starui.components.Row
+import org.starficz.starui.components.Theme
 import org.starficz.starui.modifier.Modifier
+import org.starficz.starui.modifier.PaddingValues
 import org.starficz.starui.modifier.align
 import org.starficz.starui.modifier.margin
 import org.starficz.starui.modifier.onLayout
@@ -160,10 +163,11 @@ class StarUIDialog internal constructor(internal val layer: StarUILayer) {
  *
  * Works on every screen (the title screen, the campaign and over its dialogs and core tabs, a battle) and stacks: a
  * confirmation over a dialog over a panel. The window is vanilla's custom dialog's: the content, a Box of [size], 10 px
- * in from the window's inner edge; the buttons (150 x 25, Orbitron 20) 10 px from its bottom right, the cancel button
- * in the corner. Its inner size is (width + 20) x (height + 55), or (height + 20) with no buttons; the frame adds 7 px
- * on every side, and the window is a pixel taller when its height would be even (its see-through background then
- * hides the frame's top inner line).
+ * in from the window's inner edge; the buttons (150 x 25, Orbitron 20, roughly 137 px safe label width inside the
+ * button) 10 px from its bottom right, the cancel button in the corner. Its inner size is (width + 20) x (height + 55),
+ * or (height + 20) with no buttons; the frame adds 7 px on every side, and the window is a pixel taller when its height
+ * would be even (its see-through background then hides the frame's top inner line). `Size.exact(500f, 130f)` matches
+ * vanilla's standard confirm dialog geometry (534 x 199 outer holo).
  *
  * [size] is the content's, per axis: wrap (the default) makes the window as large as the content, measured before it
  * first shows and again whenever the content changes; exact is that size; fill is as large as the screen allows.
@@ -196,6 +200,12 @@ class StarUIDialog internal constructor(internal val layer: StarUILayer) {
  *   dialog's, see-through, with the frame's inner line showing; `HoloBackground(200, 225)` is vanilla's save dialog's,
  *   nearly opaque; [HoloBackground.Dialog] is vanilla's market dialogs', opaque (it hides the inner line)
  * @param pause whether the campaign or battle pauses while it is open
+ * @param footerLeft optional secondary actions placed on the bottom-left of the 25 px footer row (10 px from the inner
+ *   bottom-left edge, vertically centred with Confirm/Cancel). Runs inside a scoped [Theme] whose button defaults
+ *   inherit [ButtonFont.ORBITRON_20], [CutStyle.TL_BR], and `25 px`-compatible vertical `contentPadding`, so an
+ *   unsized `Button("Clear")` matches Confirm/Cancel and wraps cleanly to `<= 25 px` tall while explicit caller
+ *   `size`, `font`, `cutStyle`, or `contentPadding` arguments still win. When [confirmText] is set, `Keyboard.KEY_G`
+ *   is claimed by the confirm button (vanilla uses `Keyboard.KEY_Q` for left-footer actions)
  * @param builder the content, in its Box; the parameter confirms or cancels from the content
  * @return the dialog
  * @throws IllegalStateException when called outside a builder (use [showDialog])
@@ -212,6 +222,7 @@ fun UIPanelAPI.Dialog(
     codexEntryId: String? = null,
     background: HoloBackground = HoloBackground.Default,
     pause: Boolean = true,
+    footerLeft: ((@StarUIDsl CustomPanelAPI).(dialog: StarUIDialog) -> Unit)? = null,
     builder: (@StarUIDsl CustomPanelAPI).(dialog: StarUIDialog) -> Unit
 ): StarUIDialog {
     lateinit var dialog: StarUIDialog
@@ -221,7 +232,7 @@ fun UIPanelAPI.Dialog(
             dialog = layer.dialog ?: StarUIDialog(layer).also { layer.dialog = it; it.attach() }
             dialog.update(onConfirm, onCancel, static, codexEntryId, confirmText != null)
         }
-    ) { layer -> dialogWindow(layer.dialog!!, size, confirmText, cancelText, contentKey, background, builder) }
+    ) { layer -> dialogWindow(layer.dialog!!, size, confirmText, cancelText, contentKey, background, footerLeft, builder) }
     return dialog
 }
 
@@ -250,6 +261,7 @@ fun showDialog(
     codexEntryId: String? = null,
     background: HoloBackground = HoloBackground.Default,
     pause: Boolean = true,
+    footerLeft: ((@StarUIDsl CustomPanelAPI).(dialog: StarUIDialog) -> Unit)? = null,
     builder: (@StarUIDsl CustomPanelAPI).(dialog: StarUIDialog) -> Unit
 ): StarUIDialog {
     if (StarUIContext.currentScope != null) throw IllegalStateException(
@@ -265,7 +277,7 @@ fun showDialog(
             dialog.update({ onConfirm(); layer.close() }, { onCancel(); layer.close() }, static, codexEntryId,
                 confirmText != null)
         }
-    ) { layer -> dialogWindow(layer.dialog!!, size, confirmText, cancelText, contentKey, background, builder) }
+    ) { layer -> dialogWindow(layer.dialog!!, size, confirmText, cancelText, contentKey, background, footerLeft, builder) }
     return dialog
 }
 
@@ -282,14 +294,16 @@ internal fun oddHolo(height: Float): Float {
 /** The window of a dialog, in its layer's full-screen Box: vanilla's custom dialog, measure for measure. */
 private fun CustomPanelAPI.dialogWindow(
     dialog: StarUIDialog, size: Size, confirmText: String?, cancelText: String?, contentKey: Any?,
-    background: HoloBackground, builder: CustomPanelAPI.(StarUIDialog) -> Unit
+    background: HoloBackground, footerLeft: (CustomPanelAPI.(StarUIDialog) -> Unit)?,
+    builder: CustomPanelAPI.(StarUIDialog) -> Unit
 ) {
     val margin = StarUIDialog.MARGIN
     val hasButtons = confirmText != null || cancelText != null
+    val hasFooter = hasButtons || footerLeft != null
     // what the window adds around the content, and the most room the screen leaves for it
     val inset = StarUIDialog.HOLO_INSET
     val chromeW = 2 * margin + 2 * inset
-    val chromeH = 2 * margin + 2 * inset + if (hasButtons) StarUIDialog.BUTTON_HEIGHT + margin else 0f
+    val chromeH = 2 * margin + 2 * inset + if (hasFooter) StarUIDialog.BUTTON_HEIGHT + margin else 0f
     val screen = dialog.layer.host?.position
     val edge = 2 * StarUIDialog.SCREEN_EDGE
     val maxW = if (screen == null) Float.MAX_VALUE else maxOf(1f, screen.width - edge - chromeW)
@@ -312,14 +326,17 @@ private fun CustomPanelAPI.dialogWindow(
                                  if (knownH != null) Axis.Exact(knownH) else Axis.WrapContent)
 
     lateinit var content: CustomPanelAPI
+    var leftFooter: CustomPanelAPI? = null
     lateinit var holo: BoxedUIHolo
     // a wrapping axis: the content's size in all the room the screen leaves, and the window sized around it
     fun fit() {
         if (knownW != null && knownH != null) return
         val measured = (content.plugin as StarUIPanelPlugin).measure(knownW ?: maxW, knownH ?: maxH)
+        val leftFooterW = leftFooter?.let { (it.plugin as StarUIPanelPlugin).measure(maxW, StarUIDialog.BUTTON_HEIGHT).first } ?: 0f
+        val minFooterW = leftFooterW + (if (leftFooterW > 0f && buttonsWidth > 0f) margin else 0f) + buttonsWidth
         // whole pixels (a text measures 312.6 wide: a window of fractions draws its frame and background a pixel
-        // apart), and on a wrapping width never narrower than the buttons along its bottom
-        val w = knownW ?: minOf(maxW, kotlin.math.ceil(maxOf(1f, measured.first, buttonsWidth)))
+        // apart), and on a wrapping width never narrower than the footer along its bottom
+        val w = knownW ?: minOf(maxW, kotlin.math.ceil(maxOf(1f, measured.first, minFooterW)))
         val h = knownH ?: minOf(maxH, kotlin.math.ceil(maxOf(1f, measured.second)))
         if (knownW == null) dialog.wrapWidth = w
         if (knownH == null) dialog.wrapHeight = h
@@ -340,6 +357,24 @@ private fun CustomPanelAPI.dialogWindow(
         background = background, contentKey = contentKey, animateFirstOpen = false, contentInset = inset) {
         // after every layout of the content (it changed): fit the window to it again
         content = Box(contentSize, Modifier.align(Alignment.TopLeft).margin(margin).onLayout { fit() }) { builder(dialog) }
+        if (footerLeft != null) {
+            val baseTheme = StarUITheme.current
+            val footerTheme = baseTheme.copy(
+                button = baseTheme.button.copy(
+                    font = ButtonFont.ORBITRON_20,
+                    cutStyle = CutStyle.TL_BR,
+                    contentPadding = PaddingValues.symmetric(horizontal = 10f, vertical = 0f)
+                )
+            )
+            Theme(footerTheme) {
+                leftFooter = Row(
+                    Size.mixed(Axis.WrapContent, Axis.Exact(StarUIDialog.BUTTON_HEIGHT)),
+                    Modifier.align(Alignment.BottomLeft).margin(margin).onLayout { fit() },
+                    verticalAlignment = Alignment.CenterVertically,
+                    spacing = margin
+                ) { footerLeft(dialog) }
+            }
+        }
         if (hasButtons) Row(modifier = Modifier.align(Alignment.BottomRight).margin(margin), spacing = margin) {
             val buttonSize = Size.exact(StarUIDialog.BUTTON_WIDTH, StarUIDialog.BUTTON_HEIGHT)
             if (confirmText != null) Button(confirmText, buttonSize, font = ButtonFont.ORBITRON_20, textAlign = TextAlign.Center,

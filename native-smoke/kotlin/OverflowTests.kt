@@ -1,15 +1,21 @@
 // Overflow: scrolling Row / Column / Box / CustomPanel (the vanilla scroll panel holding the StarUI container), the
 // viewport layout rules, scroll position across rebuilds, and render culling of off-screen children.
 
+import com.fs.starfarer.api.Global
 import com.fs.starfarer.api.ui.CustomPanelAPI
+import com.fs.starfarer.api.ui.ScrollPanelAPI
 import com.fs.starfarer.api.ui.UIComponentAPI
+import com.fs.starfarer.api.ui.UIPanelAPI
 import org.starficz.starui.*
 import org.starficz.starui.Alignment
 import org.starficz.starui.components.*
 import org.starficz.starui.modifier.*
 import org.starficz.starui.runtime.StarUIPanelPlugin
+import org.starficz.starui.vanilla.ReflectionUtils.getConstructorsMatching
+import org.starficz.starui.vanilla.ReflectionUtils.getMethodsMatching
 import org.starficz.starui.vanilla.children
-import org.starficz.starui.components.scrollPanel
+import org.starficz.starui.vanilla.fader
+import org.starficz.starui.vanilla.setSize
 import java.awt.Color
 
 private fun overflowAt(x: Float, y: Float) = Modifier.anchor(Anchor.inside.topLeft.ofParent(x, y))
@@ -330,6 +336,193 @@ fun registerOverflowTests() {
         screenshot("final")
     }
 
+    StarUITestSuite.group("overflow-wheel-hardening") {
+        fun wheelAt(x: Float, y: Float, notches: Int, shift: Boolean = false): com.fs.starfarer.api.input.InputEventAPI {
+            val ev = Input.wheel(x, y, notches, shift)
+            Input.sendList(root, ev)
+            NativeSmokeSupport.advance(root, 1)
+            return ev
+        }
+
+        fun wheelCenter(c: UIComponentAPI, notches: Int, shift: Boolean = false) =
+            wheelAt(c.cx, c.position.y + c.position.height / 2f, notches, shift)
+
+        fun makeVanillaScroller(
+            parent: UIPanelAPI, w: Float, h: Float, contentW: Float, contentH: Float, x: Float, y: Float
+        ): ScrollPanelAPI {
+            val temp = Global.getSettings().createCustom(w, h, null)
+            val tip = temp.createUIElement(w, h, true)
+            temp.addUIElement(tip).inTL(0f, 0f)
+            val sp = temp.children[0] as ScrollPanelAPI
+            sp.removeComponent(tip)
+            temp.removeComponent(sp)
+            sp.setSize(w, h)
+            sp.setContentSize(contentW, contentH)
+            parent.addComponent(sp).inTL(x, y)
+            return sp
+        }
+
+        // 1. setUseMWheel(false) respected on StarUI horizontal scroller and on nested inner scroller
+        val noWheelStrip = root.Row(
+            Size.exact(220f, 60f), overflowAt(20f, 20f).background(OVF_BG), spacing = 5f,
+            overflow = Overflow.ScrollHorizontal
+        ) {
+            for (i in 0 until 8) Spacer(Size.exact(60f, 40f), stripe(i))
+        }
+        lateinit var disabledInner: CustomPanelAPI
+        val disabledOuter = root.Column(
+            Size.exact(220f, 160f), overflowAt(20f, 100f).background(OVF_BG), overflow = Overflow.ScrollVertical
+        ) {
+            disabledInner = Column(Size.fillMaxWidth(height = 90f), overflow = Overflow.ScrollVertical) {
+                for (i in 0 until 8) Spacer(Size.exact(200f, 25f), stripe(i))
+            }
+            for (i in 0 until 8) Spacer(Size.exact(200f, 25f), stripe(i))
+        }
+
+        // 2. Non-StarUI ScrollPanelAPI: Shift+wheel stays 5x vertical, horizontal-only wheel stays untouched
+        val vanilla2D = makeVanillaScroller(root, 200f, 150f, 600f, 800f, 260f, 20f)
+        val vanillaHorizOnly = makeVanillaScroller(root, 200f, 80f, 600f, 80f, 260f, 190f)
+
+        // 3. StarUI-inside-vanilla nesting: inner StarUI scroller takes wheel first, then chains out to vanilla outer
+        val vanillaHost = makeVanillaScroller(root, 220f, 180f, 220f, 600f, 480f, 20f)
+        val staruiInVanilla = vanillaHost.contentContainer.Column(
+            Size.exact(200f, 100f), overflowAt(10f, 10f).background(OVF_BG), overflow = Overflow.ScrollVertical
+        ) {
+            for (i in 0 until 8) Spacer(Size.exact(180f, 25f), stripe(i))
+        }
+
+        // 4. Overlay sibling Box and Text above a scrolling Column do not block wheel routing
+        lateinit var underOverlay: CustomPanelAPI
+        val overlayOuter = root.Column(
+            Size.exact(220f, 180f), overflowAt(720f, 20f).background(OVF_BG), overflow = Overflow.ScrollVertical
+        ) {
+            Box(Size.exact(200f, 110f)) {
+                underOverlay = Column(Size.fillMaxSize(), overflow = Overflow.ScrollVertical) {
+                    for (i in 0 until 10) Spacer(Size.exact(180f, 25f), stripe(i))
+                }
+                Box(Size.fillMaxSize()) {
+                    Text("Overlay badge", modifier = Modifier.align(Alignment.Center))
+                }
+                Text("Top sibling", modifier = Modifier.align(Alignment.Center))
+            }
+            for (i in 0 until 8) Spacer(Size.exact(200f, 25f), stripe(i))
+        }
+
+        // 5. Faded / opacity-0 inner scrollers do not dead-zone outer scroller
+        lateinit var opacityZeroInner: CustomPanelAPI
+        lateinit var fadedOutInner: CustomPanelAPI
+        val hiddenInnerOuter = root.Column(
+            Size.exact(220f, 200f), overflowAt(480f, 220f).background(OVF_BG), overflow = Overflow.ScrollVertical
+        ) {
+            opacityZeroInner = Column(Size.fillMaxWidth(height = 80f), overflow = Overflow.ScrollVertical) {
+                for (i in 0 until 8) Spacer(Size.exact(200f, 25f), stripe(i))
+            }
+            fadedOutInner = Column(Size.fillMaxWidth(height = 80f), overflow = Overflow.ScrollVertical) {
+                for (i in 0 until 8) Spacer(Size.exact(200f, 25f), stripe(i))
+            }
+            for (i in 0 until 10) Spacer(Size.exact(200f, 25f), stripe(i))
+        }
+
+        // 6. Half-open bounds (< right and < top) + arg(1)==true drag-scroll mode
+        lateinit var edgeInner: CustomPanelAPI
+        val edgeOuter = root.Column(
+            Size.exact(240f, 200f), overflowAt(720f, 220f).background(OVF_BG).padding(20f),
+            overflow = Overflow.ScrollVertical
+        ) {
+            edgeInner = Column(Size.exact(120f, 100f), overflow = Overflow.ScrollVertical) {
+                for (i in 0 until 10) Spacer(Size.exact(100f, 25f), stripe(i))
+            }
+            for (i in 0 until 10) Spacer(Size.exact(200f, 25f), stripe(i))
+        }
+
+        frame()
+
+        // Check 1: setUseMWheel(false)
+        val noWheelStripSp = noWheelStrip.scrollPanel!!
+        noWheelStripSp.setUseMWheel(false)
+        wheelCenter(noWheelStripSp, -1)
+        near(noWheelStripSp.xOffset, 0f, "setUseMWheel(false) blocks horizontal wheel on StarUI strip")
+        noWheelStripSp.setUseMWheel(true)
+        wheelCenter(noWheelStripSp, -1)
+        expect(noWheelStripSp.xOffset < -1f, "setUseMWheel(true) re-enables horizontal wheel (${noWheelStripSp.xOffset})")
+
+        val disabledOuterSp = disabledOuter.scrollPanel!!
+        val disabledInnerSp = disabledInner.scrollPanel!!
+        disabledInnerSp.setUseMWheel(false)
+        wheelCenter(disabledInnerSp, -1)
+        near(disabledInnerSp.yOffset, 0f, "inner with setUseMWheel(false) stays at 0")
+        expect(disabledOuterSp.yOffset > 0f, "outer still scrolls over inner with setUseMWheel(false) (${disabledOuterSp.yOffset})")
+
+        // Check 2: non-StarUI Shift+wheel & horizontal-only wheel untouched
+        wheelCenter(vanilla2D, -1, shift = true)
+        near(vanilla2D.xOffset, 0f, "non-StarUI 2D scroller Shift+wheel does not hijack xOffset")
+        near(vanilla2D.yOffset, 5f * 150f * 0.33f, "non-StarUI 2D scroller Shift+wheel keeps vanilla 5x vertical step", 1.5f)
+        val horizEv = wheelCenter(vanillaHorizOnly, -1)
+        near(vanillaHorizOnly.xOffset, 0f, "non-StarUI horizontal-only scroller is not scrolled by wheel")
+        expect(!horizEv.isConsumed, "non-StarUI horizontal-only scroller does not consume wheel event")
+
+        // Check 3: StarUI-inside-vanilla nesting
+        val staruiInVanillaSp = staruiInVanilla.scrollPanel!!
+        wheelCenter(staruiInVanillaSp, -1)
+        expect(staruiInVanillaSp.yOffset > 0f, "StarUI inside vanilla receives wheel first (${staruiInVanillaSp.yOffset})")
+        near(vanillaHost.yOffset, 0f, "vanilla outer stays at 0 while inner StarUI scrolls")
+        var n = 0
+        while (staruiInVanillaSp.yOffset < 200f - 100f - 0.5f && n < 20) { wheelCenter(staruiInVanillaSp, -1); n++ }
+        near(vanillaHost.yOffset, 0f, "vanilla outer stays at 0 until inner StarUI hits its end")
+        wheelCenter(staruiInVanillaSp, -1)
+        expect(vanillaHost.yOffset > 0f, "at inner StarUI end, wheel chains out to vanilla outer (${vanillaHost.yOffset})")
+
+        // Check 4: overlay Box + Text sibling over scrolling Column
+        val overlayOuterSp = overlayOuter.scrollPanel!!
+        val underOverlaySp = underOverlay.scrollPanel!!
+        wheelCenter(underOverlaySp, -1)
+        expect(underOverlaySp.yOffset > 0f, "overlay Box/Text siblings do not block inner scroll routing (${underOverlaySp.yOffset})")
+        near(overlayOuterSp.yOffset, 0f, "outer stays at 0 when inner under overlay scrolls")
+
+        // Check 5: opacity-0 and faded-out inner scrollers do not dead-zone outer scroller
+        val hiddenOuterSp = hiddenInnerOuter.scrollPanel!!
+        val opZeroSp = opacityZeroInner.scrollPanel!!
+        val fadedSp = fadedOutInner.scrollPanel!!
+        opZeroSp.opacity = 0f
+        fadedSp.fader?.forceOut()
+        wheelCenter(opZeroSp, -1)
+        near(opZeroSp.yOffset, 0f, "opacity-0 inner scroller does not scroll")
+        expect(hiddenOuterSp.yOffset > 0f, "opacity-0 inner scroller does not dead-zone outer (${hiddenOuterSp.yOffset})")
+        hiddenOuterSp.setOffset(0f, 0f)
+        wheelCenter(fadedSp, -1)
+        near(fadedSp.yOffset, 0f, "faded-out inner scroller does not scroll")
+        expect(hiddenOuterSp.yOffset > 0f, "faded-out inner scroller does not dead-zone outer (${hiddenOuterSp.yOffset})")
+
+        // Check 6a: half-open right and top edges (<) vs inclusive bottom-left (>=)
+        val edgeOuterSp = edgeOuter.scrollPanel!!
+        val edgeInnerSp = edgeInner.scrollPanel!!
+        val ep = edgeInnerSp.position
+        wheelAt(ep.x + ep.width, edgeInnerSp.cy, -1)
+        near(edgeInnerSp.yOffset, 0f, "exact right edge (x + width) is outside half-open bounds of inner")
+        expect(edgeOuterSp.yOffset > 0f, "wheel on inner's right edge routes to outer (${edgeOuterSp.yOffset})")
+        edgeOuterSp.setOffset(0f, 0f)
+        wheelAt(edgeInnerSp.cx, ep.y + ep.height, -1)
+        near(edgeInnerSp.yOffset, 0f, "exact top edge (y + height) is outside half-open bounds of inner")
+        expect(edgeOuterSp.yOffset > 0f, "wheel on inner's top edge routes to outer (${edgeOuterSp.yOffset})")
+        edgeOuterSp.setOffset(0f, 0f)
+        wheelAt(ep.x, ep.y, -1)
+        expect(edgeInnerSp.yOffset > 0f, "exact bottom-left (x, y) is inside half-open bounds of inner (${edgeInnerSp.yOffset})")
+        near(edgeOuterSp.yOffset, 0f, "outer stays unchanged when inner receives bottom-left wheel")
+
+        // Check 6b: arg(1) == true scroll-only drag mode untouched
+        edgeOuterSp.setOffset(0f, 0f)
+        edgeInnerSp.setOffset(0f, 0f)
+        val dragWheel = Input.wheel(edgeInnerSp.cx, edgeInnerSp.cy, -1)
+        val processScrollOnly = edgeOuterSp.getMethodsMatching("processScrollInputOnly", numOfParams = 2).single()
+        @Suppress("UNCHECKED_CAST")
+        val internalEvents = processScrollOnly.parameterTypes[0].getConstructorsMatching(numOfParams = 0).single()
+            .newInstance() as MutableList<Any?>
+        internalEvents.add(dragWheel)
+        processScrollOnly.invoke(edgeOuterSp, internalEvents, true)
+        expect(edgeOuterSp.yOffset > 0f, "arg(1)==true scroll-only mode scrolls outer directly (${edgeOuterSp.yOffset})")
+        near(edgeInnerSp.yOffset, 0f, "arg(1)==true scroll-only mode does not hide event for inner")
+    }
+
     StarUITestSuite.group("showcase-idle-layout") {
         // Every page of the showcase, one under the other in one scrolling page (the showcase itself shows one at a
         // time on a layer): built once, left idle, scrolled down and back. The pages read the player faction's
@@ -421,6 +614,51 @@ fun registerOverflowTests() {
         val h = para.position.height
         para.autoSizeToWidth(para.position.width)
         near(para.position.height, h, "the laid-out height equals vanilla's wrapped height", 1f)
+        screenshot("final")
+    }
+
+    StarUITestSuite.group("overflow-scrollbar-gutter") {
+        // Default ScrollTheme(reserveScrollbarSpace = false): content fills viewport width
+        lateinit var defaultList: CustomPanelAPI
+        lateinit var defaultRow: UIComponentAPI
+        defaultList = root.Column(Size.exact(300f, 120f), overflowAt(40f, 40f).background(OVF_BG), overflow = Overflow.ScrollVertical) {
+            defaultRow = Spacer(Size.fillMaxWidth(height = 30f), stripe(0))
+            for (i in 1 until 10) Spacer(Size.fillMaxWidth(height = 30f), stripe(i))
+        }
+
+        // Right scrollbar with reserveScrollbarSpace = true: content inset by SCROLLBAR_GUTTER (10 px)
+        lateinit var rightList: CustomPanelAPI
+        lateinit var rightRow: UIComponentAPI
+        root.Theme(StarUITheme.current.copy(scroll = StarUITheme.current.scroll.copy(reserveScrollbarSpace = true))) {
+            rightList = Column(Size.exact(300f, 120f), overflowAt(360f, 40f).background(OVF_BG), overflow = Overflow.ScrollVertical) {
+                rightRow = Spacer(Size.fillMaxWidth(height = 30f), stripe(0))
+                for (i in 1 until 10) Spacer(Size.fillMaxWidth(height = 30f), stripe(i))
+            }
+        }
+
+        // Left scrollbar with reserveScrollbarSpace = true: content inset by 10 px and shifted right by 10 px
+        lateinit var leftList: CustomPanelAPI
+        lateinit var leftRow: UIComponentAPI
+        root.Theme(StarUITheme.current.copy(scroll = StarUITheme.current.scroll.copy(reserveScrollbarSpace = true, isLeftScrollbar = true))) {
+            leftList = Column(Size.exact(300f, 120f), overflowAt(680f, 40f).background(OVF_BG), overflow = Overflow.ScrollVertical) {
+                leftRow = Spacer(Size.fillMaxWidth(height = 30f), stripe(0))
+                for (i in 1 until 10) Spacer(Size.fillMaxWidth(height = 30f), stripe(i))
+            }
+        }
+
+        frame()
+        near(defaultList.w, 300f, "default reserveScrollbarSpace=false keeps contentW == viewW")
+        near(defaultRow.w, 300f, "default row fills full 300 px")
+
+        val rightSp = rightList.scrollPanel!!
+        near(rightList.w, 300f - ScrollTheme.SCROLLBAR_GUTTER, "reserveScrollbarSpace=true insets contentW by SCROLLBAR_GUTTER (10 px)")
+        near(rightRow.w, 300f - ScrollTheme.SCROLLBAR_GUTTER, "full-width row stays clear of right scrollbar")
+        near(rightList.relLeft(rightSp), 0f, "right-scrollbar content starts at left edge 0")
+
+        val leftSp = leftList.scrollPanel!!
+        near(leftList.w, 300f - ScrollTheme.SCROLLBAR_GUTTER, "isLeftScrollbar=true also insets contentW by SCROLLBAR_GUTTER")
+        near(leftRow.w, 300f - ScrollTheme.SCROLLBAR_GUTTER, "full-width row stays clear of left scrollbar")
+        near(leftList.relLeft(leftSp), ScrollTheme.SCROLLBAR_GUTTER, "isLeftScrollbar=true shifts content right by SCROLLBAR_GUTTER")
         screenshot("final")
     }
 }

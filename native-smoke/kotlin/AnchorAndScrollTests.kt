@@ -51,7 +51,9 @@ fun registerAnchorTests() {
             got["leftOf.top"] = Spacer(Size.exact(40f, 20f), Modifier.anchor(Anchor.leftOf.sibling(ref).matchingTopEdge(5f)).background(CHILD))
             got["rightOf.bottom"] = Spacer(Size.exact(40f, 20f), Modifier.anchor(Anchor.rightOf.sibling(ref).matchingBottomEdge(5f)).background(CHILD))
             got["insidePrev.topLeft"] = Spacer(Size.exact(10f, 10f), Modifier.anchor(Anchor.inside.topLeft.ofPreviousComponent(3f, 4f)).background(Color(220, 220, 60)))
+            got["insideSib.topLeft"] = Spacer(Size.exact(12f, 12f), Modifier.anchor(Anchor.inside.topLeft.ofSibling(ref, 3f, 4f)).background(Color(60, 220, 120)))
             got["my.bottomRight.toTopLeft"] = Spacer(Size.exact(30f, 30f), Modifier.anchor(Anchor.my.bottomRight.toTopLeft.ofParent()).background(Color(220, 60, 220)))
+            got["mySib.bottomLeft.toTopRight"] = Spacer(Size.exact(10f, 10f), Modifier.anchor(Anchor.my.bottomLeft.toTopRight.ofSibling(ref)).background(Color(60, 220, 220)))
         }
         frame()
         val rl = ref.relLeft(host); val rt = ref.relTop(host)
@@ -62,9 +64,13 @@ fun registerAnchorTests() {
         expectRect(got["rightOf.bottom"]!!, host, rl + 100f + 5f, rt + 60f - 20f, 40f, 20f, "rightOf.matchingBottomEdge(5)")
         val rightOf = got["rightOf.bottom"]!!
         expectRect(got["insidePrev.topLeft"]!!, host, rightOf.relLeft(host) + 3f, rightOf.relTop(host) + 4f, 10f, 10f, "inside.topLeft.ofPreviousComponent(3,4)")
+        expectRect(got["insideSib.topLeft"]!!, host, rl + 3f, rt + 4f, 12f, 12f, "inside.topLeft.ofSibling(ref, 3, 4)")
         val my = got["my.bottomRight.toTopLeft"]!!
         near(my.position.x + my.w, host.position.x, "my.bottomRight.toTopLeft: right edge on the parent's left edge")
         near(my.position.y, host.position.y + host.h, "my.bottomRight.toTopLeft: bottom edge on the parent's top edge")
+        val mySib = got["mySib.bottomLeft.toTopRight"]!!
+        near(mySib.position.x, ref.position.x + ref.w, "my.bottomLeft.toTopRight.ofSibling: left edge on sibling's right edge")
+        near(mySib.position.y, ref.position.y + ref.h, "my.bottomLeft.toTopRight.ofSibling: bottom edge on sibling's top edge")
         screenshot("final")
     }
 

@@ -4,9 +4,9 @@
     "author": "Starficz",
     "utility": "false",
     "library": "true",
-    "version": "1.0.0-alpha.4",
+    "version": "1.0.0-alpha.5",
     "description": "A modern UI framework for Starsector built with a Kotlin DSL.",
-    "gameVersion": "0.98.5a-RC6",
+    "gameVersion": "0.98.5a-RC10",
     "jars":["jars/StarUILib.jar"],
     "modPlugin":"org.starficz.starui.internal.ModPlugin",
     "dependencies": [

@@ -5,6 +5,7 @@ import com.fs.starfarer.api.campaign.BaseCustomUIPanelPlugin
 import com.fs.starfarer.api.campaign.CustomUIPanelPlugin
 import com.fs.starfarer.api.input.InputEventAPI
 import com.fs.starfarer.api.ui.*
+import org.lazywizard.lazylib.opengl.ColorUtils
 import org.lwjgl.input.Mouse
 import org.lwjgl.opengl.GL11
 import org.starficz.starui.*
@@ -13,6 +14,15 @@ import org.starficz.starui.layout.NodeSize
 import org.starficz.starui.layout.ViewportLayoutEngine
 import org.starficz.starui.modifier.PaddingValues
 import org.starficz.starui.vanilla.*
+import java.awt.Color
+
+internal data class ClickableConfig(
+    val onClick: () -> Unit,
+    val clickSound: String? = "ui_button_pressed",
+    val hoverSound: String? = "ui_button_mouseover",
+    val disabledClickSound: String? = "ui_button_disabled_pressed",
+    val consume: Boolean = true
+)
 
 internal data class SlotBounds(
     val offsetX: Float,
@@ -238,6 +248,8 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
     internal var overflow: Overflow = Overflow.Visible
     /** On a scrolling container: the vanilla scroll panel it sits in (the node its parent lays out). */
     internal var scrollHost: ScrollPanelAPI? = null
+    /** On a composite container that owns an inner scrolling panel (e.g., bounded `Table`): exposed via `.scrollPanel`. */
+    internal var ownedScrollPanel: ScrollPanelAPI? = null
     /** On a scroll host's plugin: the StarUI container inside it. */
     internal var scrollContent: StarUIPanelPlugin? = null
     /** On a scroll host's plugin: whether it takes the mouse wheel (the theme's `useMouseWheel`). */
@@ -266,7 +278,7 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
 
     private var ownsScissor = false
 
-    private fun popClip() {
+    internal fun popClip() {
         if (clipRestoreDepth < 0) return
         if (ownsScissor) {
             ClipStack.popScissor()
@@ -301,6 +313,19 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
 
     private var renderBelowFunctions: MutableList<(Float) -> Unit> = mutableListOf()
     private var renderFunctions: MutableList<(Float) -> Unit> = mutableListOf()
+
+    // Layered visual & interactive modifier slots (rebuild-free hover glow and clickable handling; see #13).
+    internal var backgroundColor: Color? = null
+    internal var hoverBackgroundColor: Color? = null
+    internal var hoverBorderColor: Color? = null
+    internal var hoverBorderWidth: Float = 0f
+    internal var interactiveEnabled: Boolean = true
+    internal var clickableConfig: ClickableConfig? = null
+    internal var clickableArmed: Boolean = false
+    internal var onTextFieldSubmit: ((String) -> Unit)? = null
+    // Wall-clock hover glow (50 ms in / 250 ms out, matching vanilla ButtonAPI); survives reuse like isHovering.
+    private var hoverGlow: Float = 0f
+    private var lastHoverTimeNs: Long = 0L
 
     private var advanceFunctions: MutableList<(Float) -> Unit> = AdvanceList()
 
@@ -345,10 +370,28 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
         private set
 
     /**
-     * Whether the component consumes the mouse events over it and the key events that reach it, so what is behind it
-     * does not see them. Off by default: events pass through.
+     * Whether the component consumes mouse events over it (moves, clicks, scroll wheel), so what is behind it does not
+     * see them. Off by default: mouse events pass through.
      */
-    var consumeEvents = false
+    var consumeMouseEvents = false
+
+    /**
+     * Whether the component consumes keyboard events that reach it, so lower-z siblings and ancestors do not see them.
+     * Off by default: keyboard events pass through.
+     */
+    var consumeKeyEvents = false
+
+    /**
+     * Whether the component consumes both mouse events over it and keyboard events that reach it, so what is behind it
+     * does not see them. Off by default: events pass through. Setting this updates both [consumeMouseEvents] and
+     * [consumeKeyEvents]; reading it returns `true` only when both are enabled.
+     */
+    var consumeEvents: Boolean
+        get() = consumeMouseEvents && consumeKeyEvents
+        set(value) {
+            consumeMouseEvents = value
+            consumeKeyEvents = value
+        }
 
     private var inProcessInput = false
 
@@ -644,7 +687,7 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
     internal fun dropTooltipIfNotReapplied() {
         if (!hasStarUITooltip || tooltipAppliedThisBuild) return
         hasStarUITooltip = false
-        component.removeTooltip()
+        component.removeTooltip(immediate = true)
     }
 
     /**
@@ -658,10 +701,18 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
         activeBindings.forEach { (state, binding) -> state.removeBinding(binding) }
         activeBindings.clear()
         handlerLists().forEach { it.clear() }
+        backgroundColor = null
+        hoverBackgroundColor = null
+        hoverBorderColor = null
+        hoverBorderWidth = 0f
+        interactiveEnabled = true
+        clickableConfig = null
+        onTextFieldSubmit = null
         if (inputCaptureTopPad != 0f || inputCaptureBottomPad != 0f || inputCaptureLeftPad != 0f || inputCaptureRightPad != 0f) {
             setMouseCapturePad(0f, 0f, 0f, 0f)
         }
-        consumeEvents = false
+        consumeMouseEvents = false
+        consumeKeyEvents = false
         customData = null
         slotBounds = null
     }
@@ -701,6 +752,11 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
     internal fun disposeSelf() {
         if (isDisposed) return
         isDisposed = true
+        if (::component.isInitialized && (hasStarUITooltip || component.hasTooltip() || nodeOf(component)?.tooltipRecord != null)) {
+            component.removeTooltip(immediate = true)
+        }
+        hasStarUITooltip = false
+        tooltipAppliedThisBuild = false
         for (owned in ownedOutsideTree) Scope.disposeTree(owned)
         ownedOutsideTree.clear()
         scope?.dispose()
@@ -709,6 +765,19 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
         activeBindings.forEach { (state, binding) -> state.removeBinding(binding) }
         activeBindings.clear()
         handlerLists().forEach { it.clear() }
+        backgroundColor = null
+        hoverBackgroundColor = null
+        hoverBorderColor = null
+        hoverBorderWidth = 0f
+        interactiveEnabled = true
+        clickableConfig = null
+        clickableArmed = false
+        onTextFieldSubmit = null
+        hoverGlow = 0f
+        lastHoverTimeNs = 0L
+        consumeMouseEvents = false
+        consumeKeyEvents = false
+        ownedScrollPanel = null
     }
 
     /**
@@ -730,7 +799,13 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
             "onValueChanged"
         )
         return handlerLists().mapIndexedNotNull { i, list ->
-            when (list.size) { 0 -> null; 1 -> names[i]; else -> names[i] + " x" + list.size }
+            val count = list.size + when (names[i]) {
+                "onClick" -> if (clickableConfig != null) 1 else 0
+                "onRenderBelow" -> (if (backgroundColor != null) 1 else 0) + (if (hoverBackgroundColor != null) 1 else 0)
+                "onRender" -> if (hoverBorderColor != null && hoverBorderWidth > 0f) 1 else 0
+                else -> 0
+            }
+            when (count) { 0 -> null; 1 -> names[i]; else -> names[i] + " x" + count }
         }.joinToString(", ")
     }
 
@@ -773,18 +848,61 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
         }
     }
 
+    private fun updateHoverGlow() {
+        val target = if (isHovering && interactiveEnabled) 1f else 0f
+        if (StarUITesting.instantAnimations) {
+            hoverGlow = target
+            lastHoverTimeNs = 0L
+            return
+        }
+        val now = System.nanoTime()
+        val prev = lastHoverTimeNs
+        lastHoverTimeNs = now
+        if (prev == 0L) return
+        val dt = ((now - prev) * 1e-9f).coerceIn(0f, 0.1f)
+        if (hoverGlow < target) {
+            hoverGlow = minOf(target, hoverGlow + dt / 0.05f)
+        } else if (hoverGlow > target) {
+            hoverGlow = maxOf(target, hoverGlow - dt / 0.25f)
+        }
+    }
+
     /**
      * Calls [function] every frame, to draw behind the component's content. The modifier form is
      * [Modifier.onRenderBelow][org.starficz.starui.modifier.onRenderBelow].
      */
     fun onRenderBelow(function: (alphaMult: Float) -> Unit) { register(renderBelowFunctions, function) }
     override fun renderBelow(alphaMult: Float) {
+        culled = false
         // Before this node's children render and before any layout below runs: the safe point to replace children.
         if (Scope.hasPendingDetached) Scope.disposeDetachedPending()
         HotReloadRefresh.poll()
         DebugDump.poll()
         if (dirtyScopeBelow) Scope.flush(this)
         runLayout()
+
+        val hasHoverVisual = hoverBackgroundColor != null || (hoverBorderColor != null && hoverBorderWidth > 0f)
+        if (hasHoverVisual) updateHoverGlow()
+
+        val bg = backgroundColor
+        val hoverBg = hoverBackgroundColor?.takeIf { hoverGlow > 0f }
+        if (bg != null || hoverBg != null) {
+            GL11.glPushMatrix()
+            GL11.glDisable(GL11.GL_TEXTURE_2D)
+            GL11.glDisable(GL11.GL_CULL_FACE)
+            GL11.glEnable(GL11.GL_BLEND)
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
+            if (bg != null) {
+                ColorUtils.glColor(bg, alphaMult, false)
+                GL11.glRectf(left, bottom, right, top)
+            }
+            if (hoverBg != null) {
+                ColorUtils.glColor(hoverBg, alphaMult * hoverGlow, false)
+                GL11.glRectf(left, bottom, right, top)
+            }
+            GL11.glEnable(GL11.GL_TEXTURE_2D)
+            GL11.glPopMatrix()
+        }
 
         renderBelowFunctions.forEach {
             GL11.glPushMatrix()
@@ -833,6 +951,25 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
             it(alphaMult)
             GL11.glPopMatrix()
         }
+
+        val hBorder = hoverBorderColor
+        if (hBorder != null && hoverBorderWidth > 0f && hoverGlow > 0f) {
+            val t = minOf(hoverBorderWidth, (right - left) / 2f, (top - bottom) / 2f)
+            if (t > 0f) {
+                GL11.glPushMatrix()
+                GL11.glDisable(GL11.GL_TEXTURE_2D)
+                GL11.glDisable(GL11.GL_CULL_FACE)
+                GL11.glEnable(GL11.GL_BLEND)
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
+                ColorUtils.glColor(hBorder, alphaMult * hoverGlow, false)
+                GL11.glRectf(left, top - t, right, top)
+                GL11.glRectf(left, bottom, right, bottom + t)
+                GL11.glRectf(left, bottom + t, left + t, top - t)
+                GL11.glRectf(right - t, bottom + t, right, top - t)
+                GL11.glEnable(GL11.GL_TEXTURE_2D)
+                GL11.glPopMatrix()
+            }
+        }
     }
 
     /**
@@ -878,18 +1015,43 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
                         event.y.toFloat() in (bottom - inputCaptureBottomPad)..(top + inputCaptureTopPad)
                 if (inElement) {
                     onHoverFunctions.forEach { it(event) }
-                    if (!isHovering) onHoverEnterFunctions.forEach { it(event) }
+                    if (!isHovering) {
+                        onHoverEnterFunctions.forEach { it(event) }
+                        if (interactiveEnabled) clickableConfig?.hoverSound?.let { playSound(it) }
+                    }
                     isHovering = true
+                    if (!interactiveEnabled) clickableArmed = false
                     if (event.isMouseDownEvent) {
                         hasClicked = true
                         onClickFunctions.forEach { it(event) }
+                        val cfg = clickableConfig
+                        if (cfg != null && !event.isConsumed && event.isLMBDownEvent) {
+                            if (interactiveEnabled) {
+                                clickableArmed = true
+                                if (cfg.consume) event.consume()
+                            } else {
+                                cfg.disabledClickSound?.let { playSound(it) }
+                                if (cfg.consume) event.consume()
+                            }
+                        }
                     }
-                    if (event.isMouseUpEvent && hasClicked) {
-                        hasClicked = false
-                        onClickReleaseFunctions.forEach { it(event) }
+                    if (!event.isConsumed && event.isMouseUpEvent) {
+                        if (hasClicked) {
+                            hasClicked = false
+                            onClickReleaseFunctions.forEach { it(event) }
+                        }
+                        val cfg = clickableConfig
+                        if (cfg != null && !event.isConsumed && event.isLMBUpEvent && clickableArmed) {
+                            clickableArmed = false
+                            if (cfg.consume) event.consume()
+                            if (interactiveEnabled) {
+                                cfg.clickSound?.let { playSound(it) }
+                                cfg.onClick()
+                            }
+                        }
                     }
-                    if (Mouse.isButtonDown(0)) onMouseButtonHeldFunctions.forEach { it(event) }
-                    if (consumeEvents) event.consume()
+                    if (!event.isConsumed && Mouse.isButtonDown(0)) onMouseButtonHeldFunctions.forEach { it(event) }
+                    if (!event.isConsumed && consumeMouseEvents) event.consume()
                 } else {
                     if (isHovering) onHoverExitFunctions.forEach { it(event) }
                     isHovering = false
@@ -898,6 +1060,7 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
                     }
                     if (event.isMouseUpEvent) {
                         hasClicked = false
+                        if (event.isLMBUpEvent) clickableArmed = false
                     }
                 }
             }
@@ -907,7 +1070,7 @@ class StarUIPanelPlugin internal constructor() : BaseCustomUIPanelPlugin() {
                 if (event.isKeyDownEvent) onKeyDownFunctions.forEach { it(event) }
                 if (event.isKeyUpEvent) onKeyUpFunctions.forEach { it(event) }
                 if (!event.isConsumed && event.isRepeat) onKeyHeldFunctions.forEach { it(event) }
-                if (consumeEvents) event.consume()
+                if (!event.isConsumed && consumeKeyEvents) event.consume()
             }
         } finally {
             inProcessInput = false

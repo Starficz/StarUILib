@@ -19,15 +19,17 @@ import java.awt.Color
 /**
  * Everything StarUI does, a page per feature, each demo live with the code that makes it beside it (read from this
  * folder's sources: [Snippets]). For modders learning StarUI, for checking features in game, screenshots and the agent
- * skill's examples. StarUI's own ModPlugin registers [Plugin]; Ctrl + Shift + U opens it.
+ * skill's examples. StarUI's own ModPlugin registers [Plugin] when Starsector's `devMode` is enabled; Ctrl + Shift + U
+ * opens it.
  */
 object Showcase {
     /**
      * Whether [event] is the showcase's shortcut, Ctrl + Shift + U, which opens and closes it on the title screen, in
-     * the campaign and in combat. A chord, so a stray key press never opens it.
+     * the campaign and in combat. A chord, so a stray key press never opens it, and ignores key repeats so holding it
+     * never flickers the modal open and closed.
      */
     private fun isShortcut(event: InputEventAPI) =
-        !event.isConsumed && event.eventValue == Keyboard.KEY_U && event.isCtrlDown && event.isShiftDown
+        !event.isConsumed && !event.isRepeat && event.eventValue == Keyboard.KEY_U && event.isCtrlDown && event.isShiftDown
 
     /**
      * Listens for the showcase's shortcut on the title screen, the campaign screen (for the pages whose parts need a
@@ -72,7 +74,7 @@ object Showcase {
     private fun UIPanelAPI.nav(layer: StarUILayer) {
         Column(Size.fillMaxHeight(width = 190f), spacing = 2f) {
             Text("StarUI", font = Font.ORBITRON_24_BOLD, color = VanillaColors.base)
-            Text("showcase, 1.0.0-alpha.4", color = VanillaColors.gray)
+            Text("showcase, 1.0.0-alpha.5", color = VanillaColors.gray)
             Text("Ctrl + Shift + U", color = VanillaColors.gray)
             // the pages scroll when the screen is too short for them all; the toggles stay at the bottom
             Column(Size.fillMaxSize(), Modifier.margin(top = 4f), overflow = Overflow.ScrollVertical) {

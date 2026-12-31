@@ -43,12 +43,16 @@ internal object VanillaClasses {
     var holoConstructor: ReflectionUtils.ReflectedConstructor? = null
         private set
 
+    val hasHolo: Boolean get() = holoClass != null
+
     // ---- skill icon (SkillIcon) ----
     var skillIconClass: Class<*>? = null
         private set
     /** (skill spec, character stats, frame colour, show the level bar) */
     var skillIconConstructor: ReflectionUtils.ReflectedConstructor? = null
         private set
+
+    val hasSkillIcon: Boolean get() = skillIconClass != null
 
     fun findAtApplicationLoad() {
         findHolo()
@@ -60,15 +64,14 @@ internal object VanillaClasses {
             .hasMethod(MethodQuery.create().methodName("isSchematicMode").parameterCount(0))
             .hasMethod(MethodQuery.create().methodName("setScaleDownSmallerShipsMagnitude").parameterCount(1))
             .build()
-        PatchLib.scan(query).firstOrNull()?.type?.let { useShipPreview(it) }
+        PatchLib.scan(query, false, true).filter { it.isFromStarsector }.firstOrNull()?.type?.let { useShipPreview(it) }
     }
 
     /** The fallback when the scan found no ship preview: the one in the title screen's mission list. */
     fun findShipPreviewOnTitleScreen(title: UIPanelAPI) {
         if (hasShipPreview) return
         val missionWidget = title.findChildWithMethod("getMissionList") as? UIPanelAPI ?: return
-        val holographicBG = missionWidget.getChildrenCopy2()[1] // 2 of the same class in the tree here
-        val missionDetail = holographicBG.invoke("getCurr") as? UIPanelAPI ?: return
+        val missionDetail = missionWidget.invoke("getMissionDetail") as? UIPanelAPI ?: return
         val missionShipPreview = missionDetail.findChildWithMethod("setVariant") as? UIPanelAPI ?: return
         val shipPreview = missionShipPreview.findChildWithMethod("isSchematicMode") ?: return
         useShipPreview(shipPreview.javaClass)
@@ -95,7 +98,7 @@ internal object VanillaClasses {
             .hasMethod(MethodQuery.create().methodName("renderGlow").parameterCount(1))
             .hasMethod(MethodQuery.create().methodName("renderLevel").parameterCount(1))
             .build()
-        val found = PatchLib.scan(query).map { it.type }
+        val found = PatchLib.scan(query, false, true).filter { it.isFromStarsector }.map { it.type }
         if (found.size != 1) {
             log.warn("StarUI: SkillIcon needs vanilla's skill icon class; found ${found.size} candidates (${found.joinToString { it.name }}). SkillIcon() will fail.")
             return
@@ -123,7 +126,7 @@ internal object VanillaClasses {
             .hasMethod(MethodQuery.create().methodName("getBorderThickness").parameterCount(0))
             .hasMethod(MethodQuery.create().methodName("getFanOut").parameterCount(0))
             .build()
-        val found = PatchLib.scan(query).map { it.type }
+        val found = PatchLib.scan(query, false, true).filter { it.isFromStarsector }.map { it.type }
         if (found.size != 1) {
             log.warn("StarUI: Holo needs vanilla's holo panel class; found ${found.size} candidates (${found.joinToString { it.name }}). Holo() will fail.")
             return

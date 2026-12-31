@@ -1,5 +1,50 @@
 # StarUILib changelog
 
+## 1.0.0-alpha.5
+
+Drop-in update for 1.0.0-alpha.4: existing compiled mods (such as Refit Filters) continue to work without needing a rebuild. Compiled for Java 17 (matching Starsector 0.98.5a).
+
+Added:
+
+- `FlowRow`: a wrapping container that lays out chips, tags, or button banks across multiple lines automatically.
+- Scrolling, virtualized `Table`: giving a `Table` an exact or fill height now keeps its column headers pinned at the top while scrolling smoothly through large lists (including custom interactive cells), preserving scroll position when rows update. Also adds `rowModifier`, `headerHeight`, `TableTheme.textFont`, and `table.scrollPanel`.
+- `enabled` parameter on `Button`, `AreaCheckbox`, `Checkbox`, `TextField`, and `Slider` so disabled states can be declared inline.
+- Stateless `AreaCheckbox` and `Checkbox` overloads (`checked: Boolean` + click callback), making single-value and enum option banks simple without parallel boolean states.
+- `TextField` Enter-to-submit callback (`onSubmit`) for search bars, filters, and form submission.
+- `Slider` live label formatting (`labelFormat`) to display compact custom labels (like `"70%"` or `"400 DP"`) while dragging without rebuilding surrounding UI, plus a drag-only `onValueChange` callback that skips programmatic state updates.
+- Whole-row viewport snapping (`fitWholeRows = true`) on `LazyColumn` and bounded-height `Table` so the last visible row is never cut in half.
+- `Image` color tinting and rotation (`color` and `angle`, plus `BoxedUIImage.color`/`angle` and `ImageTheme.color`).
+- `Modifier.hoverBackground`, `Modifier.hoverBorder`, and `Modifier.clickable` for custom interactive rows and cards with smooth vanilla-style hover fades and UI sounds (without rebuilding on hover).
+- `Dialog` and `showDialog` bottom-left footer slot (`footerLeft`) for secondary actions like Auto-assign or Reset alongside Confirm and Cancel.
+- Built-in vanilla skill tooltips on `SkillIcon` (`tooltip = SkillTooltip.Full / Officer / Admin`), plus `Modifier.vanillaTooltip` and `addVanillaTooltip` for attaching pre-built vanilla tooltips, and `bgAlpha` on `Modifier.tooltip`.
+- Opt-in scrollbar gutter (`ScrollTheme.reserveScrollbarSpace` and `ScrollTheme.SCROLLBAR_GUTTER`) so full-width list rows and right-aligned columns stay clear of the scrollbar.
+- Sibling-relative injection placement (`InjectPlacement.Below` and `InjectPlacement.Above`) for inserting overlays behind or in front of specific vanilla widgets.
+- Inline-underlined button shortcuts via `Button(..., shortcutPutLast = false)` (matching vanilla's underlined hotkey letters when the key appears in the label, falling back to `[Key]` otherwise).
+- Mouse-only and keyboard-only input blocking via `Modifier.consumeInput(mouse = true, keyboard = false)` and `StarUIPanelPlugin.consumeMouseEvents` / `consumeKeyEvents` (keeping `consumeEvents` as a combined toggle for both).
+
+Changed:
+
+- `Slider` and `ProgressBar` now default to Starsector's standard blue progress bar color instead of neon green.
+- Equal-split fill children in `Row` and `Column` (such as tab strips and toggle banks) now distribute space in whole pixels so adjacent controls never have subpixel blur or 1 px seams.
+- `Dialog` `footerLeft` secondary buttons now inherit vanilla dialog footer styling (`ORBITRON_20`, `CutStyle.TL_BR`, and compact vertical padding) to match Confirm and Cancel.
+- Updated the in-game showcase (`Ctrl + Shift + U`) with live demos for all new features and fixes, made it safe to open on the Title Screen, gated its global shortcut behind Starsector's `devMode`, and ignored key repeats so holding the chord does not flicker.
+
+Fixed:
+
+- Exact-height `Section` panels now let `fillMaxSize()` and `FlexSpacer()` children fill the remaining body height instead of throwing a layout error.
+- `SkillIcon(skillId, learned, elite)` no longer crashes on the Title Screen or outside a campaign.
+- Reused `Button`s with keyboard shortcuts no longer lose their `[Key]` label suffix when rebuilt.
+- Tooltips on removed, scrolled-out, or rebuilt components no longer get stuck frozen on screen.
+- `InjectPlacement.Bottom` now stays within its target panel instead of pushing parent panels behind their siblings.
+- `addTooltip` with a custom `margin` now works on all four directions (left, right, above, below).
+- Reused `Slider`, `ProgressBar`, and `Image` components now properly reset colors and label modes when changed back to defaults.
+- Wrap-sized `Checkbox` and `TextField` controls now measure accurately to vanilla's bounds without clipping labels or requiring manual padding workarounds.
+- `find` / `findAll` and `dumpLayout` now locate `Checkbox` components by their label text, and clamp `ButtonAPI` (such as `LabelledValue`) visible click bounds to the widget's actual bounds.
+- Improved scroll-wheel compatibility so vanilla and other mods' scroll panels (including fleet and cargo drag-scrolling) are left untouched, while nested and overlaid StarUI scroll lists route wheel input reliably.
+- Fixed `Modifier.onPositionChanged` not firing on resize for `Image`, `TextField`, `Slider`, `ProgressBar`, `ShipDisplay`, `SkillIcon`, and `Table`, and hardened clipping and injection cleanup so discarded or erroring panels never leave stale state behind.
+- Excluded other mods' jars from StarUILib's startup widget lookup so third-party classes cannot conflict with `Holo`, `SkillIcon`, or `ShipDisplay`.
+- Fixed Title Screen Mission Refit and Variants Editor overlays so they wait for the active fleet to load and refresh cleanly every time the screen opens.
+
 ## 1.0.0-alpha.4
 
 - Changed the LazyLib dependency in `mod_info.json` from 3.1.0 to 3.0.0 (and targeted Kotlin 2.1 to match).

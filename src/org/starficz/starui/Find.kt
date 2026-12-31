@@ -6,8 +6,10 @@ import com.fs.starfarer.api.ui.*
 import org.starficz.starui.modifier.actual
 import org.starficz.starui.runtime.StarUIPanelPlugin
 import org.starficz.starui.runtime.nodeOf
+import org.starficz.starui.vanilla.ReflectionUtils
 import org.starficz.starui.vanilla.ReflectionUtils.getMethodsMatching
 import org.starficz.starui.vanilla.ReflectionUtils.invoke
+import org.starficz.starui.vanilla.VanillaFactory
 import org.starficz.starui.vanilla.fader
 import org.starficz.starui.vanilla.getChildrenNonCopy
 import java.util.IdentityHashMap
@@ -180,9 +182,11 @@ private fun describe(node: UIComponentAPI, parent: FoundComponent?): FoundCompon
         opacity = (parent?.childOpacity ?: 1f) * opacityOf(node),
         clipLeft = clipLeft, clipTop = clipTop, clipRight = clipRight, clipBottom = clipBottom,
     )
+    // a ButtonAPI's hit-box is strictly its own bounds, so clamping childClip* keeps visibleLeft..visibleRight and
+    // visibleCenterX/Y inside the button even when vanilla panel-buttons (like LabelledValue) use 1000 px labels
     val overflow = (plugin?.scrollContent ?: plugin)?.overflow
-    val clipsX = node is ScrollPanelAPI || (overflow != null && overflow.horizontal != AxisOverflow.Visible)
-    val clipsY = node is ScrollPanelAPI || (overflow != null && overflow.vertical != AxisOverflow.Visible)
+    val clipsX = node is ScrollPanelAPI || node is ButtonAPI || (overflow != null && overflow.horizontal != AxisOverflow.Visible)
+    val clipsY = node is ScrollPanelAPI || node is ButtonAPI || (overflow != null && overflow.vertical != AxisOverflow.Visible)
     if (clipsX) { clipLeft = maxOf(clipLeft, left); clipRight = minOf(clipRight, left + position.width) }
     if (clipsY) { clipTop = maxOf(clipTop, top); clipBottom = minOf(clipBottom, top + position.height) }
     found.childClipLeft = clipLeft
@@ -217,8 +221,7 @@ internal fun walkChildrenOf(node: UIComponentAPI, plugin: StarUIPanelPlugin?, vi
         // a plain button's parts are engine details; a button drawn as a panel (vanilla's intel rows and filter chips,
         // area checkboxes) shows that panel's content, handed out by the readable getButtonPanel()
         is ButtonAPI -> {
-            val content = try { (node as Any).invoke("getButtonPanel") as? UIComponentAPI } catch (_: Throwable) { null }
-            if (content != null) visit(content, StarUIPanelPlugin.getAttached(content))
+            buttonPanelOf(node)?.let { visit(it, StarUIPanelPlugin.getAttached(it)) }
             return
         }
         is ScrollPanelAPI -> {
@@ -273,11 +276,52 @@ internal fun fallbackKind(node: UIComponentAPI): String = when (node) {
     else -> "Component"
 }
 
+private fun buttonPanelOf(button: ButtonAPI): UIComponentAPI? =
+    try { (button as Any).invoke("getButtonPanel") as? UIComponentAPI } catch (_: Throwable) { null }
+
 internal fun textOf(node: UIComponentAPI): String? = when (node) {
     is LabelAPI -> node.text
     is TextFieldAPI -> node.text
-    is ButtonAPI -> node.text
+    is ButtonAPI -> node.text ?: if (buttonPanelOf(node) != null) null else (nodeOf(node)?.logicalText ?: vanillaCheckboxText(node))
     else -> null
+}
+
+private class CheckboxTextAccess(
+    val rendererToTextRenderer: ReflectionUtils.ReflectedMethod,
+    val textRendererToString: ReflectionUtils.ReflectedMethod
+)
+
+private val checkboxTextAccessByClass = java.util.concurrent.ConcurrentHashMap<Class<*>, Any>()
+private val NO_CHECKBOX_TEXT = Any()
+
+/**
+ * Reads a raw vanilla checkbox's label text without obfuscated names: vanilla's `ButtonAPI` implementation exposes a
+ * readable `getRendererCheckbox()` whose renderer holds the same text-renderer class as `LabelAPI.getRenderer()`.
+ * Resolved once per JVM and cached; returns `null` for non-checkboxes or unlabeled (`""`) checkboxes.
+ */
+private fun vanillaCheckboxText(button: ButtonAPI): String? = try {
+    val cbRenderer = (button as Any).invoke("getRendererCheckbox") ?: return null
+    val access = checkboxTextAccessByClass.getOrPut(cbRenderer.javaClass) {
+        resolveCheckboxTextAccess(cbRenderer.javaClass) ?: NO_CHECKBOX_TEXT
+    } as? CheckboxTextAccess ?: return null
+    val textRenderer = access.rendererToTextRenderer.invoke(cbRenderer) ?: return null
+    (access.textRendererToString.invoke(textRenderer) as? String)?.takeIf { it.isNotEmpty() }
+} catch (_: Throwable) {
+    null
+}
+
+private fun resolveCheckboxTextAccess(cbRendererClass: Class<*>): CheckboxTextAccess? {
+    val probe = "__starui_cb_probe__"
+    val label = VanillaFactory.onScratch { addPara(probe, 0f) }
+    val textRenderer = (label as Any).invoke("getRenderer") ?: return null
+    val textRendererClass = textRenderer.javaClass
+    val toTextRenderer = cbRendererClass.getMethodsMatching(returnType = textRendererClass, numOfParams = 0).singleOrNull()
+        ?: return null
+    val toString = textRendererClass.getMethodsMatching(returnType = String::class.java, numOfParams = 0)
+        .firstOrNull { method ->
+            try { method.invoke(textRenderer) == probe } catch (_: Throwable) { false }
+        } ?: return null
+    return CheckboxTextAccess(toTextRenderer, toString)
 }
 
 private fun number(value: Float): String =

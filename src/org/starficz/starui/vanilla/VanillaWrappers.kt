@@ -72,6 +72,16 @@ class BoxedUIImage(vanillaComponent: UIComponentAPI) :
         get() = vanillaComponent.invoke("getSprite") as Sprite
         set(newSprite) { vanillaComponent.invoke("setSprite", newSprite, true) }
 
+    /** The RGBA tint multiplied over the sprite (including alpha); [Color.WHITE] is untinted. */
+    var color: Color
+        get() = sprite.color
+        set(value) { sprite.color = value }
+
+    /** The counter-clockwise rotation of the sprite around its centre, in degrees (matching `SpriteAPI.setAngle`). */
+    var angle: Float
+        get() = sprite.angle
+        set(value) { sprite.angle = value }
+
     /** The colour of the border drawn with [setShowBorder]. */
     var borderColor: Color
         get() = vanillaComponent.invoke("getBorderColor") as Color

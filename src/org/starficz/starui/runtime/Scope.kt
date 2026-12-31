@@ -10,7 +10,9 @@ import org.starficz.starui.requestLayout
 import org.starficz.starui.StarUITheme
 import org.starficz.starui.UIState
 import org.starficz.starui.vanilla.getChildrenNonCopy
+import org.starficz.starui.vanilla.hasTooltip
 import org.starficz.starui.vanilla.ReflectionUtils.invoke
+import org.starficz.starui.vanilla.removeTooltip
 import java.lang.ref.WeakReference
 import java.util.IdentityHashMap
 
@@ -261,6 +263,9 @@ internal class Scope(
                 // readable engine method; a null event means "no listener callback". A focused field that is removed
                 // from the tree would otherwise keep receiving every keystroke.
                 (component as Any).invoke("releaseFocus", null)
+            }
+            if (component.hasTooltip() || nodeOf(component)?.tooltipRecord != null) {
+                component.removeTooltip(immediate = true)
             }
             if (component is UIPanelAPI) disposeChildrenOf(component)
             StarUIPanelPlugin.getAttached(component)?.disposeSelf()

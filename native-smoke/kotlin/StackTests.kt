@@ -189,4 +189,56 @@ fun registerStackTests() {
         expect(outerColumn.position.width == 350f && outerColumn.position.height == 40f, "the outer Column wraps the Row (${outerColumn.position.width} x ${outerColumn.position.height})")
         screenshot("final")
     }
+
+    StarUITestSuite.group("stack-fill-integer-remainder") {
+        // 5 equal FillMax children in 1170 px with spacing = 2f -> flexSpace = 1162 px.
+        // Must split into exact integer widths (no .4f fractional widths) summing cleanly to 1162 px.
+        val cells = mutableListOf<CustomPanelAPI>()
+        val row = root.Row(Size.exact(1170f, 30f), Modifier.anchor(ORIGIN).background(Color(30, 30, 40)), spacing = 2f) {
+            repeat(5) { i ->
+                cells += Spacer(Size.fillMaxSize(), Modifier.background(if (i % 2 == 0) Color(180, 70, 70) else Color(70, 120, 180)))
+            }
+        }
+        frame()
+        var widthSum = 0f
+        var expectedLeft = 0f
+        for ((i, cell) in cells.withIndex()) {
+            val w = cell.w
+            expect(w == kotlin.math.floor(w), "cell $i width is an exact integer (got $w)")
+            expect(w == 232f || w == 233f, "cell $i width is 232 or 233 (got $w)")
+            near(cell.relLeft(row), expectedLeft, "cell $i left at integer offset $expectedLeft", tolerance = 0.01f)
+            widthSum += w
+            expectedLeft += w + 2f
+        }
+        near(widthSum, 1162f, "five integer cell widths sum exactly to 1162", tolerance = 0.01f)
+        near(cells.last().relLeft(row) + cells.last().w, 1170f, "last cell right edge lands flush on 1170", tolerance = 0.01f)
+
+        // Sub-pixel fractional tail from an unrounded sibling (49.4f in 200f -> 150.6f flex) is absorbed cleanly on
+        // the last fill child while earlier fill children stay whole pixels and container total never drifts.
+        val tailCells = mutableListOf<CustomPanelAPI>()
+        val tailRow = root.Row(Size.exact(200f, 30f), Modifier.anchor(Anchor.inside.topLeft.ofParent(40f, 100f))) {
+            Spacer(Size.exact(49.4f, 30f), Modifier.background(Color(80, 80, 80)))
+            repeat(3) {
+                tailCells += Spacer(Size.fillMaxSize(), Modifier.background(Color(70, 160, 90)))
+            }
+        }
+        frame()
+        near(tailCells[0].w, 50f, "first fill child gets integer 50", tolerance = 0.01f)
+        near(tailCells[1].w, 50f, "second fill child gets integer 50", tolerance = 0.01f)
+        near(tailCells[2].w, 50.6f, "last fill child absorbs 0.6 fractional tail cleanly", tolerance = 0.01f)
+        near(49.4f + tailCells.sumOf { it.w.toDouble() }.toFloat(), 200f, "row child widths sum exactly to 200", tolerance = 0.01f)
+
+        // Weighted Column: 1:2:3 in 100 px -> 16.67, 33.33, 50.0 -> integer [17, 33, 50].
+        val colCells = mutableListOf<CustomPanelAPI>()
+        root.Column(Size.exact(120f, 100f), Modifier.anchor(Anchor.inside.topLeft.ofParent(40f, 160f))) {
+            for (weight in listOf(1f, 2f, 3f)) {
+                colCells += Spacer(Size.mixed(Axis.FillMax(), Axis.FillMax(weight)), Modifier.background(Color(120, 90, 180)))
+            }
+        }
+        frame()
+        near(colCells[0].h, 17f, "weight 1 gets integer 17 (largest remainder .667)", tolerance = 0.01f)
+        near(colCells[1].h, 33f, "weight 2 gets integer 33", tolerance = 0.01f)
+        near(colCells[2].h, 50f, "weight 3 gets integer 50", tolerance = 0.01f)
+        screenshot("final")
+    }
 }

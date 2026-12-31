@@ -37,7 +37,7 @@ data class TextTheme(
  */
 data class TextFieldTheme(
     val size: Size = Size.fillMaxWidth(),
-    val contentPadding: PaddingValues = PaddingValues.symmetric(vertical = 5f),
+    val contentPadding: PaddingValues = PaddingValues.symmetric(vertical = 1f),
     val font: Font = Font.INSIGNIA_15
 )
 
@@ -103,7 +103,7 @@ data class AreaCheckboxTheme(
  */
 data class CheckboxTheme(
     val size: Size = Size.wrapContent(),
-    val contentPadding: PaddingValues = PaddingValues.symmetric(horizontal = 8f, vertical = 4f),
+    val contentPadding: PaddingValues = PaddingValues.Zero,
     val checkboxSize: ButtonAPI.UICheckboxSize = ButtonAPI.UICheckboxSize.SMALL,
     val font: Font = Font.INSIGNIA_15,
     val color: Color? = null
@@ -147,6 +147,8 @@ data class ProgressBarTheme(
  * @property scrollRailColor the colour of the scrollbar's rail
  * @property showScrollbars whether the scrollbars are shown. The content still scrolls without them
  * @property useMouseWheel whether the mouse wheel scrolls the content
+ * @property reserveScrollbarSpace whether scrolling containers statically reserve space along the scrollbar edge so
+ *   full-width rows stay clear of the thumb
  */
 data class ScrollTheme(
     val isLeftScrollbar: Boolean = false,
@@ -156,8 +158,16 @@ data class ScrollTheme(
     val scrollWidgetColor: Color? = null,
     val scrollRailColor: Color? = null,
     val showScrollbars: Boolean = true,
-    val useMouseWheel: Boolean = true
-)
+    val useMouseWheel: Boolean = true,
+    val reserveScrollbarSpace: Boolean = false
+) {
+    companion object {
+        /** Width reserved for vanilla's vertical scrollbar (3 px idle bar + 6 px hover pad + 1 px margin). */
+        const val SCROLLBAR_GUTTER: Float = 10f
+        /** Height reserved for vanilla's horizontal scrollbar along the bottom edge. */
+        const val HORIZONTAL_SCROLLBAR_GUTTER: Float = 4f
+    }
+}
 
 /**
  * The defaults of [Divider][org.starficz.starui.components.Divider]: each one the value of the argument of the same
@@ -223,6 +233,7 @@ data class SectionTheme(
  *   player faction's dark UI colour, read when the component is made
  * @property sortIconColor the default colour of the sort arrow on sortable columns' headers. `null` is the player
  *   faction's bright UI colour, read when the component is made
+ * @property textFont the default font of plain text cells
  */
 data class TableTheme(
     val size: Size = Size.wrapContent(),
@@ -231,7 +242,8 @@ data class TableTheme(
     val withBorder: Boolean = true,
     val baseColor: Color? = null,
     val darkColor: Color? = null,
-    val sortIconColor: Color? = null
+    val sortIconColor: Color? = null,
+    val textFont: Font = Font.INSIGNIA_15
 )
 
 /**
@@ -272,6 +284,7 @@ data class ShipDisplayTheme(
  * @property borderColor the default colour of the border. `null` keeps vanilla's
  * @property textureClamp whether the sprite's texture is clamped at its edges by default
  * @property forceNoRounding whether the sprite is drawn at its exact position by default, instead of whole pixels
+ * @property color the default tint colour of the sprite. `null` keeps it untinted
  */
 data class ImageTheme(
     val size: ImageSize = ImageSize.native(),
@@ -281,7 +294,8 @@ data class ImageTheme(
     val showBorder: Boolean = false,
     val borderColor: Color? = null,
     val textureClamp: Boolean = false,
-    val forceNoRounding: Boolean = false
+    val forceNoRounding: Boolean = false,
+    val color: Color? = null
 )
 
 /**

@@ -1,6 +1,6 @@
 # StarUILib in-game test suite.
 # Builds a TEST-ONLY copy of StarUILib.jar (src/ + native-smoke/kotlin/ compiled together with kotlinc), then
-# runs it in an isolated Starsector through the starsector-native-smoke skill's runner, with StarUITestSupport.java
+# runs it in an isolated VD#2 Starsector via starsector-dev's run-native-smoke.ps1, with StarUITestSupport.java
 # (real engine input events) on the game classpath outside the security gate. The committed jars/StarUILib.jar
 # is never touched.
 #
@@ -12,8 +12,6 @@
 #   ... run-test-suite.ps1 -Preview <name> [-PreviewSource my\Previews.kt] [-ExtraSources dirOrFile,dirOrFile]
 # renders the preview registered under <name> (StarUITestSuite.preview("<name>") { ... }) and writes
 # <OutDir>\<name>.png (screenshot) and <OutDir>\<name>.layout.txt (dumpLayout() text: kinds, sizes, positions).
-# -PreviewSource replaces native-smoke\kotlin\Previews.kt (the file must define `fun registerPreviews()`);
-# -ExtraSources adds more Kotlin files or folders to the build (your own UI code, if it only needs StarUI + the game).
 param(
     [string]$Filter = '',
     [string]$Preview = '',
@@ -22,54 +20,37 @@ param(
     [string]$OutDir = '',
     [string]$GameRoot = '',
     [string]$Resolution = '1280x800',
-    [string]$JdkBin = 'C:\Program Files\Java\jdk-17\bin',
-    [string]$KotlinHome = "$env:LOCALAPPDATA\Programs\IntelliJ IDEA Ultimate\plugins\Kotlin\kotlinc",
-    [string]$Skill = "$env:USERPROFILE\.claude\skills\starsector-native-smoke",
+    [string]$JdkBin = '',
+    [string]$KotlinHome = '',
+    [string]$Skill = '',
     [int]$Timeout = 480
 )
 # Vanilla rendering on purpose: Fast Rendering moves OpenGL to its own render thread, so the harness's frame setup and
-# glReadPixels (pixel checks, screenshots) have no context. FR saved only ~8 s of boot (39 s -> 31 s, 2026-11-06).
+# glReadPixels (pixel checks, screenshots) have no context.
 $ErrorActionPreference = 'Stop'
 function Fail([string]$m) { [Console]::Error.WriteLine($m); exit 1 }
 
 $Here = $PSScriptRoot
 $Project = Split-Path -Parent $Here
-$Mods = Split-Path -Parent $Project
-if (-not $GameRoot) { $GameRoot = Split-Path -Parent $Mods }
+. (Join-Path $Project 'scripts\toolchain.ps1')
+
+if (-not $GameRoot) { $GameRoot = Split-Path -Parent (Split-Path -Parent $Project) }
 $Core = Join-Path $GameRoot 'starsector-core'
 if (-not $OutDir) { $OutDir = Join-Path $env:TEMP ("starui-tests\run-" + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 $OutDir = [IO.Path]::GetFullPath($OutDir).TrimEnd('\')
 $Work = "$OutDir-build"
 if (Test-Path -LiteralPath $OutDir) { Fail "Output directory exists; pick a fresh one: $OutDir" }
 
+$JdkBin = Resolve-JdkBin $JdkBin
+$KotlinHome = Resolve-KotlinHome $KotlinHome
+$Skill = Resolve-StarsectorDevSkill $Skill
+
 $Runner = Join-Path $Skill 'scripts\run-native-smoke.ps1'
 $Javac = Join-Path $JdkBin 'javac.exe'
-$Java = Join-Path $JdkBin 'java.exe'
 $JarExe = Join-Path $JdkBin 'jar.exe'
-$KLib = Join-Path $KotlinHome 'lib'
-foreach ($f in $Runner, $Javac, $Java, $JarExe, (Join-Path $KLib 'kotlin-compiler.jar'), (Join-Path $Core 'starfarer.api.jar')) {
-    if (-not (Test-Path -LiteralPath $f)) { Fail "Missing prerequisite: $f" }
-}
-
-function Find-ModFolder([string]$id) {
-    foreach ($d in Get-ChildItem -LiteralPath $Mods -Directory) {
-        $info = Join-Path $d.FullName 'mod_info.json'
-        if (-not (Test-Path -LiteralPath $info)) { continue }
-        # drop the dependencies block so a mod that merely depends on $id does not match
-        $text = [regex]::Replace((Get-Content -Raw -LiteralPath $info), '"dependencies"\s*:\s*\[.*?\]', '', 'Singleline')
-        if ($text -match ('"id"\s*:\s*"' + [regex]::Escape($id) + '"')) { return $d.FullName }
-    }
-    Fail "Mod '$id' not found in $Mods"
-}
-$LazyLib = Find-ModFolder 'lw_lazylib'
-$PatchLib = Find-ModFolder 'patchlib'
-
+$AllJars = Get-StarUICompileClasspath $GameRoot
 $GameJars = @('starfarer.api.jar', 'starfarer_obf.jar', 'fs.common_obf.jar', 'fs.sound_obf.jar', 'lwjgl.jar', 'lwjgl_util.jar',
     'log4j-1.2.9.jar', 'json.jar', 'xstream-1.4.10.jar') | ForEach-Object { Join-Path $Core $_ }
-# Kotlin stdlib comes from LazyLib at runtime (2.1.20), so compile against it with api-version 2.1.
-$LibJars = @((Join-Path $LazyLib 'jars\LazyLib.jar'), (Join-Path $LazyLib 'jars\LazyLib-Kotlin.jar'),
-    (Join-Path $LazyLib 'jars\internal\Kotlin-Runtime.jar'), (Join-Path $PatchLib 'jars\PatchLibAPI.jar'))
-foreach ($f in $GameJars + $LibJars) { if (-not (Test-Path -LiteralPath $f)) { Fail "Missing jar: $f" } }
 
 $SupportSrc = @((Join-Path $Skill 'templates\NativeSmokeSupport.java'), (Join-Path $Skill 'templates\SmokePrefs.java'),
     (Join-Path $Here 'support\StarUITestSupport.java'))
@@ -92,21 +73,19 @@ foreach ($extra in ($ExtraSources -split ',' | ForEach-Object { $_.Trim() } | Wh
         $ktSources += (Resolve-Path -LiteralPath $extra).Path
     } else { Fail "Extra source not found: $extra" }
 }
-$argFile = Join-Path $Work 'kotlinc.args'
-$cp = (@("$Work\support") + $GameJars + $LibJars) -join ';'
-$ktArgs = @('-no-stdlib', '-no-reflect', '-jvm-target', '1.8', '-api-version', '2.1', '-language-version', '2.1',
+$cp = (@("$Work\support") + $AllJars) -join ';'
+# Kotlin stdlib comes from LazyLib at runtime (2.1.20), which reads 2.2 metadata cleanly (minimum supported by kotlinc 2.5+).
+$ktArgs = @('-no-stdlib', '-no-reflect', '-jvm-target', '17', '-api-version', '2.2', '-language-version', '2.2',
     '-module-name', 'StarUILib', '-nowarn', '-cp', $cp, '-d', "$Work\classes") + $ktSources
-($ktArgs | ForEach-Object { '"' + ($_ -replace '\\', '/') + '"' }) | Set-Content -Encoding ASCII -LiteralPath $argFile
-& $Java -Xmx2g "-Dkotlin.home=$KotlinHome" -cp (Join-Path $KLib 'kotlin-preloader.jar') org.jetbrains.kotlin.preloading.Preloader `
-    -cp (Join-Path $KLib 'kotlin-compiler.jar') org.jetbrains.kotlin.cli.jvm.K2JVMCompiler "@$argFile"
-if ($LASTEXITCODE) { Fail 'kotlinc failed' }
+Invoke-StarUIKotlinc $JdkBin $KotlinHome $ktArgs (Join-Path $Work 'kotlinc.args')
+
 $TestJar = Join-Path $Work 'StarUILib.jar'
 & $JarExe --create --file $TestJar -C "$Work\classes" .
 if ($LASTEXITCODE) { Fail 'jar failed' }
 
-Write-Host "[3/3] native run -> $OutDir"
+Write-Host "[3/3] native run (VD#2) -> $OutDir"
 $saved = @{}
-foreach ($n in 'SMOKE_MOD_JAR', 'SMOKE_SUPPORT_SOURCES', 'SMOKE_RESOLUTION', 'SMOKE_JAVAC_DIR', 'SMOKE_TIMEOUT', 'STARUI_TEST_FILTER', 'STARUI_PREVIEW') {
+foreach ($n in 'SMOKE_MOD_JAR', 'SMOKE_SUPPORT_SOURCES', 'SMOKE_RESOLUTION', 'SMOKE_JAVAC_DIR', 'SMOKE_TIMEOUT', 'SMOKE_HIDE', 'SMOKE_VDESK', 'STARUI_TEST_FILTER', 'STARUI_PREVIEW') {
     $saved[$n] = [Environment]::GetEnvironmentVariable($n)
 }
 try {
@@ -115,6 +94,8 @@ try {
     $env:SMOKE_RESOLUTION = $Resolution
     $env:SMOKE_JAVAC_DIR = $JdkBin
     $env:SMOKE_TIMEOUT = "$Timeout"
+    if (-not $env:SMOKE_HIDE) { $env:SMOKE_HIDE = '1' }
+    if (-not $env:SMOKE_VDESK) { $env:SMOKE_VDESK = '2' }
     $env:STARUI_TEST_FILTER = $Filter
     $env:STARUI_PREVIEW = $Preview
     & powershell -NoProfile -ExecutionPolicy Bypass -File $Runner $GameRoot $Project (Join-Path $Here 'StarUITestSuiteProbe.java') $OutDir

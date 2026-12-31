@@ -4,11 +4,14 @@
 // Compiled in the same Kotlin module as the framework (run-test-suite.ps1), so `internal` members are reachable.
 
 import com.fs.starfarer.api.ui.ButtonAPI
+import com.fs.starfarer.api.ui.CutStyle
 import com.fs.starfarer.api.ui.TextFieldAPI
 import org.lwjgl.input.Keyboard
 import org.starficz.starui.*
 import org.starficz.starui.components.*
 import org.starficz.starui.modifier.*
+import org.starficz.starui.runtime.nodeOf
+import org.starficz.starui.vanilla.ButtonFont
 import org.starficz.starui.vanilla.children
 import org.starficz.starui.window.*
 
@@ -217,6 +220,102 @@ fun registerDialogTests() {
             key(Keyboard.KEY_ESCAPE)
             frame()
             expect(!show.value && !outer!!.isOpen, "Escape on a Dialog with only a confirm button calls onDismissRequest")
+            frame()
+        }
+    }
+
+    StarUITestSuite.group("dialog-footer-left") {
+        withDialogsOnRoot {
+            // 1. Geometry & KEY_Q shortcut on footerLeft alongside Confirm/Cancel
+            var autoAssigned = 0
+            var confirmed = 0
+            lateinit var leftBtn: ButtonAPI
+            val withLeft = showDialog(
+                Size.exact(520f, 100f),
+                cancelText = "Cancel",
+                onConfirm = { confirmed++ },
+                footerLeft = {
+                    leftBtn = Button("Auto-assign", Size.exact(160f, 25f), shortcut = Keyboard.KEY_Q) { autoAssigned++ }
+                }
+            ) { Text("Configure groups") }
+            frame(30)
+            val inner = withLeft.holo!!.content
+            val rightButtons = (inner.children.last() as com.fs.starfarer.api.ui.UIPanelAPI).children.filterIsInstance<ButtonAPI>()
+            val confirmBtn = rightButtons.first()
+            near(leftBtn.position.x - inner.position.x, 10f, "footerLeft button sits 10 px from inner left")
+            near(leftBtn.position.y - inner.position.y, 10f, "and 10 px from inner bottom")
+            near(leftBtn.position.height, 25f, "footerLeft button is 25 px tall")
+            near(leftBtn.position.y, confirmBtn.position.y, "vertically aligned with Confirm/Cancel")
+            key(Keyboard.KEY_Q, 'q')
+            frame()
+            expect(autoAssigned == 1 && confirmed == 0 && withLeft.isOpen, "KEY_Q fires footerLeft without closing dialog (autoAssigned=$autoAssigned)")
+            withLeft.cancel()
+            frame()
+
+            // 2. Wrap-width widening: leftFooterW (140) + margin (10) + buttonsWidth (310) = 460 > content (100)
+            lateinit var resetBtn: ButtonAPI
+            val wrapped = showDialog(
+                cancelText = "Cancel",
+                footerLeft = { resetBtn = Button("Reset", Size.exact(140f, 25f)) {} }
+            ) { Spacer(Size.exact(100f, 50f)) }
+            frame(30)
+            near(wrapped.holo!!.position.width, 460f + 34f, "wrap dialog widens to leftFooterW + margin + buttonsWidth (${wrapped.holo!!.position.width})")
+            val wrappedConfirm = (wrapped.holo!!.content.children.last() as com.fs.starfarer.api.ui.UIPanelAPI)
+                .children.filterIsInstance<ButtonAPI>().first()
+            expect(resetBtn.position.x + resetBtn.position.width + 10f <= wrappedConfirm.position.x + 0.5f,
+                "footerLeft and Confirm do not overlap (left right-edge=${resetBtn.position.x + resetBtn.position.width}, confirm x=${wrappedConfirm.position.x})")
+            wrapped.cancel()
+            frame()
+
+            // 3. footerLeft alone (confirmText = null, cancelText = null) still reserves the footer height
+            lateinit var soloBtn: ButtonAPI
+            val footerOnly = showDialog(
+                Size.exact(300f, 60f),
+                confirmText = null,
+                cancelText = null,
+                footerLeft = { d -> soloBtn = Button("Action", Size.exact(120f, 25f)) { d.cancel() } }
+            ) { }
+            frame(30)
+            near(footerOnly.holo!!.position.height, 60f + 69f, "footerLeft alone still reserves the 55 px footer inside the 7 px frame (${footerOnly.holo!!.position.height})")
+            val soloInner = footerOnly.holo!!.content
+            near(soloBtn.position.x - soloInner.position.x, 10f, "solo footerLeft sits 10 px from inner left")
+            near(soloBtn.position.y - soloInner.position.y, 10f, "and 10 px from inner bottom")
+            footerOnly.cancel()
+            frame()
+
+            // 4. Scoped Theme inheritance in footerLeft: unsized Button inherits ORBITRON_20 + CutStyle.TL_BR and
+            //    wraps cleanly to <= 25 px tall; explicit caller overrides still win.
+            lateinit var inheritedBtn: ButtonAPI
+            lateinit var overrideBtn: ButtonAPI
+            val themed = showDialog(
+                Size.exact(520f, 100f),
+                cancelText = "Cancel",
+                footerLeft = {
+                    inheritedBtn = Button("Clear") {}
+                    overrideBtn = Button(
+                        "Small",
+                        Size.exact(90f, 20f),
+                        font = ButtonFont.ORBITRON_12_CONDENSED,
+                        cutStyle = CutStyle.ALL
+                    ) {}
+                }
+            ) { Text("Footer theme inheritance") }
+            frame(30)
+            val inheritedProps = nodeOf(inheritedBtn)?.record?.props as? List<*>
+            expect(inheritedProps?.contains(ButtonFont.ORBITRON_20) == true,
+                "unsized footerLeft Button inherits ButtonFont.ORBITRON_20 (props=$inheritedProps)")
+            expect(inheritedProps?.contains(CutStyle.TL_BR) == true,
+                "unsized footerLeft Button inherits CutStyle.TL_BR (props=$inheritedProps)")
+            expect(inheritedBtn.h in 18f..25f,
+                "unsized footerLeft Button wraps cleanly to <= 25 px inside the 25 px footer Row (got ${inheritedBtn.h})")
+            val overrideProps = nodeOf(overrideBtn)?.record?.props as? List<*>
+            expect(overrideProps?.contains(ButtonFont.ORBITRON_12_CONDENSED) == true,
+                "explicit caller font override still wins in footerLeft (props=$overrideProps)")
+            expect(overrideProps?.contains(CutStyle.ALL) == true,
+                "explicit caller cutStyle override still wins in footerLeft (props=$overrideProps)")
+            near(overrideBtn.w, 90f, "explicit caller width override wins in footerLeft")
+            near(overrideBtn.h, 20f, "explicit caller height override wins in footerLeft")
+            themed.cancel()
             frame()
         }
     }

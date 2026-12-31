@@ -1,6 +1,7 @@
 package org.starficz.starui.runtime
 
 import com.fs.starfarer.api.ui.CustomPanelAPI
+import com.fs.starfarer.api.ui.TooltipMakerAPI
 import com.fs.starfarer.api.ui.UIComponentAPI
 import org.starficz.starui.Alignment
 import org.starficz.starui.Anchor
@@ -10,8 +11,25 @@ import org.starficz.starui.modifier.actual
 import org.starficz.starui.modifier.PaddingValues
 import org.starficz.starui.vanilla.ReflectionUtils
 import org.starficz.starui.vanilla.ReflectionUtils.getMethodsMatching
+import org.starficz.starui.vanilla.StarUITooltip
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
+
+/**
+ * Tooltip ownership state stored on [UINode] (preserved across [UINode.resetForBuild], cleared on removal/disposal).
+ * Tracks the active tooltip weakly so disposal can detach it even on `LabelAPI` (which has no `getTooltip()`) and
+ * even after `component.parent` is already `null`, and lets reuse update a [StarUITooltip] or keyed vanilla tooltip
+ * in place without replacing it under the cursor.
+ */
+internal class TooltipRecord(
+    var activeTooltipRef: WeakReference<UIComponentAPI>? = null,
+    var starUITooltip: StarUITooltip? = null,
+    var vanillaKey: Any? = null,
+    var location: TooltipMakerAPI.TooltipLocation? = null,
+    var width: Float = Float.NaN,
+    var margin: Float? = null,
+    var bgAlpha: Float? = null
+)
 
 /**
  * What StarUI knows about one UI component: how it is sized and spaced, where it sits, how to measure and lay it
@@ -43,6 +61,12 @@ internal class UINode {
     var aspectRatio: (() -> Float)? = null
     /** What the call that made it remembered for the next rebuild of its container; null when no call made it. */
     var record: ChildRecord? = null
+    /** Logical (unformatted) label from the last build: preserved across [resetForBuild] for `Button` shortcut reuse and `Checkbox` label lookup in [org.starficz.starui.findAll] / [org.starficz.starui.dumpLayout]. */
+    internal var logicalText: String? = null
+    /** Vanilla's formatted button label (e.g. `"Confirm [G]"`) after `setShortcut`, preserved across [resetForBuild]. */
+    internal var formattedText: String? = null
+    /** Tooltip ownership state for in-place reuse and safe disposal; preserved across [resetForBuild]. */
+    internal var tooltipRecord: TooltipRecord? = null
 
     /** Its plugin: a CustomPanel's own, or the one a leaf got for its modifiers. */
     var plugin: StarUIPanelPlugin? = null
@@ -191,6 +215,7 @@ internal object NodeStore {
         val target = component.actual
         synchronized(leafPlugins) { leafPlugins.remove(target) }
         val node = synchronized(index) { index.remove(target)?.get() } ?: return
+        node.tooltipRecord = null
         takeOut(node)
     }
 }

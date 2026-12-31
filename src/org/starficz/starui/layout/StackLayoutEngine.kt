@@ -11,6 +11,9 @@ import org.starficz.starui.runtime.childNode
 import org.starficz.starui.runtime.StarUIPanelPlugin
 import org.starficz.starui.vanilla.relativeToBase
 import org.starficz.starui.vanilla.setSize
+import java.util.IdentityHashMap
+import kotlin.math.floor
+import kotlin.math.round
 
 // ==========================================
 // STACK-SPECIFIC ENUMS
@@ -51,6 +54,9 @@ internal class StackLayoutEngine(
 
     override val contentSize: Pair<Float, Float>
         get() = if (direction.isVertical) Pair(measuredSecondary, measuredPrimary) else Pair(measuredPrimary, measuredSecondary)
+
+    override val remeasuresOnWidthGrowth: Boolean get() = direction.isVertical
+    override val remeasuresOnHeightGrowth: Boolean get() = !direction.isVertical
     private var totalFillWeight = 0f
 
     // Caches the (Raw Content + Child Padding) footprint for the layout pass. Kept after the layout: a measure reused
@@ -171,12 +177,12 @@ internal class StackLayoutEngine(
         }
 
         // How much cross room a measured child needs, margin included; a cross-fill child needs none (it stretches).
-        fun crossRequirement(child: UIComponentAPI, flexSpace: Float): Float {
+        fun crossRequirement(child: UIComponentAPI, fillShares: Map<UIComponentAPI, Float>): Float {
             val (paddedW, paddedH) = childPaddedIntrinsics[child]!!
             val (primaryDim, crossDim) = dimsOf(child)
             // Aspect Ratio mathematically derives secondary size from finalized primary size
             val finalizedPrimarySize = when (primaryDim) {
-                is Axis.FillMax -> if (totalFillWeight > 0f) (primaryDim.weight / totalFillWeight) * flexSpace else 0f
+                is Axis.FillMax -> fillShares[child] ?: 0f
                 is Axis.Exact -> primaryDim.pixels
                 is Axis.WrapContent, is AspectRatioAxis -> if (isVertical) paddedH else paddedW
             }
@@ -211,7 +217,7 @@ internal class StackLayoutEngine(
         }
         val independentCross = children
             .filter { childPaddedIntrinsics.containsKey(it) && it !in fillChildren }
-            .maxOfOrNull { crossRequirement(it, 0f) } ?: 0f
+            .maxOfOrNull { crossRequirement(it, emptyMap()) } ?: 0f
 
         // ==========================================
         // PASS 1B: cross-fill children (once the cross size is known) and main-axis fill children (at their share)
@@ -220,6 +226,7 @@ internal class StackLayoutEngine(
         // children need and so the shares; a second round settles that, a third is a safety margin.
         var crossSize = if (hasCrossContent) independentCross else availableCross
         var actualAvailableFlexSpace = 0f
+        var fillShares: Map<UIComponentAPI, Float> = emptyMap()
         for (round in 0 until 3) {
             fixedPrimarySpace = independentPrimary
             for (child in children) {
@@ -229,21 +236,23 @@ internal class StackLayoutEngine(
             }
             for (child in fillChildren) fixedPrimarySpace += primaryMarginOf(child)
             actualAvailableFlexSpace = maxOf(0f, availablePrimary - fixedPrimarySpace - totalSpacing)
+            fillShares = if (fillChildren.isNotEmpty()) {
+                distributeFlexSpace(fillChildren, actualAvailableFlexSpace) { (dimsOf(it).first as Axis.FillMax).weight }
+            } else emptyMap()
 
             for (child in fillChildren) {
-                val weight = (dimsOf(child).first as Axis.FillMax).weight
-                val share = if (totalFillWeight > 0f) weight / totalFillWeight * actualAvailableFlexSpace else 0f
+                val share = fillShares[child] ?: 0f
                 measure(child, share, if (child in waitsForCross) crossSize else availableCross)
             }
             if (waitsForCross.isEmpty() || !hasCrossContent) break
-            val settledCross = maxOf(independentCross, fillChildren.maxOfOrNull { crossRequirement(it, actualAvailableFlexSpace) } ?: 0f)
+            val settledCross = maxOf(independentCross, fillChildren.maxOfOrNull { crossRequirement(it, fillShares) } ?: 0f)
             if (kotlin.math.abs(settledCross - crossSize) < 0.5f) break
             debugLog { "[$debugId] Cross size grew from $crossSize to $settledCross: measuring the cross-fill children again" }
             crossSize = settledCross
         }
         debugLog { "[$debugId] Flex Space: $actualAvailableFlexSpace (Total Fixed: $fixedPrimarySpace)" }
 
-        children.forEach { maxSecondarySpace = maxOf(maxSecondarySpace, crossRequirement(it, actualAvailableFlexSpace)) }
+        children.forEach { maxSecondarySpace = maxOf(maxSecondarySpace, crossRequirement(it, fillShares)) }
 
         measuredPrimary = fixedPrimarySpace + totalSpacing + primaryPaddingSum
         measuredSecondary = maxSecondarySpace + crossPaddingSum
@@ -324,6 +333,13 @@ internal class StackLayoutEngine(
         // FINAL ASSIGNMENT & SIZING
         // ==========================================
         debugLog { "[$debugId] --- FINAL COMPONENT SIZING ASSIGNMENT ---" }
+        val fillShares: Map<UIComponentAPI, Float> = if (totalFillWeight > 0f) {
+            val fillChildren = children.filter { getAxisDimension(childNode(it).size, isVertical).first is Axis.FillMax }
+            distributeFlexSpace(fillChildren, initialFlexSpace) {
+                (getAxisDimension(childNode(it).size, isVertical).first as Axis.FillMax).weight
+            }
+        } else emptyMap()
+
         children.forEachIndexed { i, child ->
             val node = childNode(child)
             val childSizing = node.size
@@ -337,7 +353,7 @@ internal class StackLayoutEngine(
             val (primaryDim, crossDim) = getAxisDimension(childSizing, isVertical)
 
             val newPrimary = when (primaryDim) {
-                is Axis.FillMax -> if (totalFillWeight > 0f) (primaryDim.weight / totalFillWeight) * initialFlexSpace else 0f
+                is Axis.FillMax -> fillShares[child] ?: 0f
                 is Axis.Exact -> primaryDim.pixels
                 is Axis.WrapContent, is AspectRatioAxis -> paddedIntrinsicPrimary
             }
@@ -427,6 +443,61 @@ internal class StackLayoutEngine(
         val key = (offsetX.toRawBits().toLong() shl 32) or (offsetY.toRawBits().toLong() and 0xffffffffL)
         if (placed.put(child, key) == key) return
         child.position.relativeToBase(null, targetAnchorX, targetAnchorY, myAnchorX, myAnchorY, offsetX, offsetY)
+    }
+
+    /**
+     * Splits [flexSpace] across [fillChildren] by weight using deterministic integer-remainder distribution on
+     * `floor(flexSpace)` (largest fractional remainders receive +1 px, tie-broken by child order), then absorbs any
+     * sub-pixel fractional tail (`flexSpace - floor(flexSpace)`, e.g. from an unrounded wrap sibling) on the last
+     * fill child so container totals never drift or trigger false overflow warnings.
+     */
+    private inline fun distributeFlexSpace(
+        fillChildren: List<UIComponentAPI>,
+        flexSpace: Float,
+        weightOf: (UIComponentAPI) -> Float
+    ): IdentityHashMap<UIComponentAPI, Float> {
+        val result = IdentityHashMap<UIComponentAPI, Float>(fillChildren.size)
+        if (fillChildren.isEmpty()) return result
+        val n = fillChildren.size
+        var totalW = 0.0
+        for (i in 0 until n) totalW += maxOf(0.0, weightOf(fillChildren[i]).toDouble())
+        if (flexSpace <= 0f || totalW <= 0.0) {
+            for (child in fillChildren) result[child] = 0f
+            return result
+        }
+        val wholeFlex = floor(flexSpace)
+        val tail = flexSpace - wholeFlex
+        val wholeFlexD = wholeFlex.toDouble()
+        val shares = DoubleArray(n)
+        val fracs = DoubleArray(n)
+        var baseSum = 0.0
+        for (i in 0 until n) {
+            val exact = wholeFlexD * maxOf(0.0, weightOf(fillChildren[i]).toDouble()) / totalW
+            val base = floor(exact)
+            shares[i] = base
+            fracs[i] = exact - base
+            baseSum += base
+        }
+        val remainder = round(wholeFlexD - baseSum).toInt().coerceIn(0, n)
+        if (remainder > 0) {
+            val order = IntArray(n) { it }
+            for (i in 1 until n) {
+                val key = order[i]
+                val keyFrac = fracs[key]
+                var j = i - 1
+                while (j >= 0 && fracs[order[j]] < keyFrac) {
+                    order[j + 1] = order[j]
+                    j--
+                }
+                order[j + 1] = key
+            }
+            for (k in 0 until remainder) shares[order[k]] += 1.0
+        }
+        for (i in 0 until n) {
+            val share = if (i == n - 1) shares[i].toFloat() + tail else shares[i].toFloat()
+            result[fillChildren[i]] = share
+        }
+        return result
     }
 }
 

@@ -4,8 +4,12 @@ import com.fs.starfarer.api.ui.ScrollPanelAPI
 import org.starficz.starui.AspectRatioAxis
 import org.starficz.starui.Axis
 import org.starficz.starui.AxisOverflow
+import org.starficz.starui.BoundedAxis
 import org.starficz.starui.Overflow
+import org.starficz.starui.ScrollTheme
 import org.starficz.starui.runtime.StarUIPanelPlugin
+import org.starficz.starui.runtime.nodeOf
+import org.starficz.starui.vanilla.applyAnchor
 import org.starficz.starui.vanilla.getChildrenNonCopy
 import org.starficz.starui.vanilla.setSize
 import kotlin.math.abs
@@ -19,12 +23,19 @@ import kotlin.math.abs
  *   need), so a fill child gets what is left of the viewport (0 once the content overflows);
  * - `Clip`: the content is the viewport.
  * A wrapping axis has no viewport: the panel takes what the children need there and never scrolls on it.
+ *
+ * When [reserveScrollbarSpace] is true, the content is statically inset by [ScrollTheme.SCROLLBAR_GUTTER] on vertical
+ * scrolling containers (shifted right when [isLeftScrollbar] is true) and by [ScrollTheme.HORIZONTAL_SCROLLBAR_GUTTER]
+ * on horizontal scrolling containers, keeping content clear of vanilla's overlay scrollbars without changing layout
+ * boundary stability.
  */
 internal class ViewportLayoutEngine(
     private val host: ScrollPanelAPI,
     private val content: StarUIPanelPlugin,
     private val overflow: Overflow,
-    private val size: NodeSize
+    private val size: NodeSize,
+    private val reserveScrollbarSpace: Boolean = false,
+    private val isLeftScrollbar: Boolean = false
 ) : LayoutEngine {
 
     /**
@@ -34,15 +45,36 @@ internal class ViewportLayoutEngine(
     val isLayoutBoundary: Boolean = size.width !is Axis.WrapContent && size.width !is AspectRatioAxis &&
         size.height !is Axis.WrapContent && size.height !is AspectRatioAxis
 
-    /** The viewport the content was last measured at by [measure], when both axes were known; else null. */
+    private val vGutter: Float =
+        if (reserveScrollbarSpace && overflow.vertical == AxisOverflow.Scroll) ScrollTheme.SCROLLBAR_GUTTER else 0f
+    private val hGutter: Float =
+        if (reserveScrollbarSpace && overflow.horizontal == AxisOverflow.Scroll) ScrollTheme.HORIZONTAL_SCROLLBAR_GUTTER else 0f
+
+    /**
+     * Optional viewport height snapper (used by `LazyColumn(fitWholeRows = true)`): when set and the height axis is
+     * bounded ([BoundedAxis]), snaps the viewport height down so the visible scroll clip ends strictly on a whole row.
+     */
+    internal var snapHeight: ((Float) -> Float)? = null
+
+    /** The inner room the content was last measured at by [measure], when both axes were known; else null. */
     private var measuredAt: Pair<Float, Float>? = null
     private var needed = Pair(0f, 0f)
+    private var lastContentX = Float.NaN
+
+    private fun resolveViewportHeight(rawHeight: Float): Float {
+        val snap = snapHeight ?: return rawHeight
+        if (size.height !is BoundedAxis) return rawHeight
+        return maxOf(0f, snap(rawHeight))
+    }
 
     private fun viewportAxis(dimension: Axis, room: Float): Float? = when (dimension) {
         is Axis.Exact -> dimension.pixels
         is Axis.FillMax -> if (room == Float.MAX_VALUE) null else room
         else -> null
     }
+
+    private fun minus(space: Float, amount: Float): Float =
+        if (space == Float.MAX_VALUE) Float.MAX_VALUE else maxOf(0f, space - amount)
 
     /** Measures the children with the content container [exactW] x [exactH] (null: wrapping), into [needed]. */
     private fun measureContent(roomW: Float, roomH: Float, exactW: Float?, exactH: Float?) {
@@ -71,37 +103,49 @@ internal class ViewportLayoutEngine(
 
     override fun measure(maxWidth: Float, maxHeight: Float): Pair<Float, Float> {
         val viewW = viewportAxis(size.width, maxWidth)
-        val viewH = viewportAxis(size.height, maxHeight)
-        measureContent(viewW ?: maxWidth, viewH ?: maxHeight, viewW, viewH)
-        measuredAt = if (viewW != null && viewH != null) Pair(viewW, viewH) else null
-        return Pair(viewW ?: needed.first, viewH ?: needed.second)
+        val viewH = viewportAxis(size.height, maxHeight)?.let { resolveViewportHeight(it) }
+        val innerW = viewW?.let { maxOf(0f, it - vGutter) }
+        val innerH = viewH?.let { maxOf(0f, it - hGutter) }
+        measureContent(innerW ?: minus(maxWidth, vGutter), innerH ?: minus(maxHeight, hGutter), innerW, innerH)
+        measuredAt = if (innerW != null && innerH != null) Pair(innerW, innerH) else null
+        return Pair(viewW ?: (needed.first + vGutter), viewH ?: (needed.second + hGutter))
     }
 
     override fun layout(assignedWidth: Float, assignedHeight: Float) {
-        host.setSize(assignedWidth, assignedHeight)
         val viewW = assignedWidth
-        val viewH = assignedHeight
+        val viewH = resolveViewportHeight(assignedHeight)
+        host.setSize(viewW, viewH)
+        if (viewH != assignedHeight) nodeOf(host)?.anchor?.let { host.applyAnchor(it) }
+        val innerW = maxOf(0f, viewW - vGutter)
+        val innerH = maxOf(0f, viewH - hGutter)
         val at = measuredAt
-        if (at == null || abs(at.first - viewW) > 0.5f || abs(at.second - viewH) > 0.5f) {
-            measureContent(viewW, viewH, viewW, viewH)
+        if (at == null || abs(at.first - innerW) > 0.5f || abs(at.second - innerH) > 0.5f) {
+            measureContent(innerW, innerH, innerW, innerH)
         }
         measuredAt = null
 
-        val contentW = if (overflow.horizontal == AxisOverflow.Scroll) maxOf(viewW, needed.first) else viewW
-        val contentH = if (overflow.vertical == AxisOverflow.Scroll) maxOf(viewH, needed.second) else viewH
+        val contentW = if (overflow.horizontal == AxisOverflow.Scroll) maxOf(innerW, needed.first) else innerW
+        val contentH = if (overflow.vertical == AxisOverflow.Scroll) maxOf(innerH, needed.second) else innerH
 
-        // A Column's children measure the same at any Column height (a fill child gets 0 either way once the content
-        // overflows), and a Row's at any Row width; any other growth changes what the children were measured at.
-        val stack = content.layoutEngine as? StackLayoutEngine
-        val widthMatters = content.layoutEngine != null && !(stack != null && !stack.direction.isVertical)
-        val heightMatters = content.layoutEngine != null && !(stack != null && stack.direction.isVertical)
-        if ((widthMatters && contentW > viewW + 0.5f) || (heightMatters && contentH > viewH + 0.5f)) {
+        // Engines whose measure does not depend on growth along an axis (a vertical Column or FlowRow growing taller,
+        // or a horizontal Row growing wider) skip the redundant second measure pass.
+        val engine = content.layoutEngine
+        val widthMatters = engine != null && engine.remeasuresOnWidthGrowth
+        val heightMatters = engine != null && engine.remeasuresOnHeightGrowth
+        if ((widthMatters && contentW > innerW + 0.5f) || (heightMatters && contentH > innerH + 0.5f)) {
             measureContent(contentW, contentH, contentW, contentH)
         }
 
+        val totalContentW = contentW + vGutter
+        val totalContentH = contentH + hGutter
         content.node.size = NodeSize(Axis.Exact(contentW), Axis.Exact(contentH))
         content.panel.setSize(contentW, contentH)
-        host.setContentSize(contentW, contentH)
+        val contentX = if (isLeftScrollbar) vGutter else 0f
+        if (contentX != lastContentX) {
+            content.panel.position.inTL(contentX, 0f)
+            lastContentX = contentX
+        }
+        host.setContentSize(totalContentW, totalContentH)
         content.beginLayout()
         content.laidOutW = contentW
         content.laidOutH = contentH
@@ -111,8 +155,8 @@ internal class ViewportLayoutEngine(
 
         // A list that got shorter must not stay scrolled past its end. x offsets are 0 or less (content moves left),
         // y offsets 0 or more.
-        val minX = minOf(0f, viewW - contentW)
-        val maxY = maxOf(0f, contentH - viewH)
+        val minX = minOf(0f, viewW - totalContentW)
+        val maxY = maxOf(0f, totalContentH - viewH)
         val x = host.xOffset.coerceIn(minX, 0f)
         val y = host.yOffset.coerceIn(0f, maxY)
         if (x != host.xOffset || y != host.yOffset) host.setOffset(x, y)

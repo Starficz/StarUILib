@@ -4,6 +4,7 @@ import com.fs.starfarer.api.Global
 import com.fs.starfarer.api.fleet.FleetMemberType
 import com.fs.starfarer.api.ui.Alignment as VanillaAlignment
 import com.fs.starfarer.api.ui.TooltipMakerAPI
+import com.fs.starfarer.ui.impl.StandardTooltipV2Expandable
 import org.starficz.starui.*
 import org.starficz.starui.components.*
 import org.starficz.starui.modifier.*
@@ -141,6 +142,21 @@ private val images = Page("Content", "Images",
         }
         // end snippet
     }
+
+    card("Tint and rotation", "image-tint-angle",
+        "color tints monochrome UI sprites in place; angle rotates counter-clockwise around the centre.") {
+        // snippet: image-tint-angle
+        val check = Global.getSettings().getSpriteName("ui", "checkmark")
+        val sort = Global.getSettings().getSpriteName("ui", "sortIcon")
+        Row(spacing = 10f, verticalAlignment = Alignment.CenterVertically) {
+            Image(check, Size.exact(20f, 20f), color = VanillaColors.highlight)
+            Image(check, Size.exact(20f, 20f), color = VanillaColors.positive)
+            Image(check, Size.exact(20f, 20f), color = VanillaColors.negative)
+            Image(sort, Size.exact(16f, 16f), color = VanillaColors.bright, angle = 0f)
+            Image(sort, Size.exact(16f, 16f), color = VanillaColors.bright, angle = 180f)
+        }
+        // end snippet
+    }
 }
 
 private val ships = Page("Content", "Ship displays",
@@ -235,7 +251,24 @@ private val tooltips = Page("Content", "Tooltips",
 
     card("On a disabled button", "tooltip-disabled", "It still shows: where vanilla says why an action is blocked.") {
         // snippet: tooltip-disabled
-        Button("Repair", modifier = Modifier.tooltip("Needs 40 more supplies.")) { }.isEnabled = false
+        Button("Repair", modifier = Modifier.tooltip("Needs 40 more supplies."), enabled = false) { }
+        // end snippet
+    }
+
+    card("Opaque and vanilla tooltips", "tooltip-opaque-vanilla",
+        "bgAlpha = 1f makes dense tooltips opaque; use addPara(text, color, pad) for literal text with '%'. " +
+            "Modifier.vanillaTooltip(key) caches a pre-built vanilla StandardTooltipV2 across rebuilds.") {
+        // snippet: tooltip-opaque-vanilla
+        Row(spacing = 8f) {
+            Button("Opaque (bgAlpha = 1f)", modifier = Modifier.tooltip(width = 320f, bgAlpha = 1f) {
+                addTitle("Flux Distributor")
+                // colour before pad: literal text, safe with '%' (never runs String.format)
+                addPara("Increases flux dissipation by 10% and vents 25% faster.", VanillaColors.positive, 6f)
+            }) { }
+            Button("Cached vanillaTooltip", modifier = Modifier.vanillaTooltip(key = "sample-vanilla-tip", bgAlpha = 1f) {
+                StandardTooltipV2Expandable.createTextTooltip(280f, "A pre-built vanilla StandardTooltipV2, cached by key across rebuilds.")
+            }) { }
+        }
         // end snippet
     }
 }

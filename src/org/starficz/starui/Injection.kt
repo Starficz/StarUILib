@@ -13,15 +13,41 @@ import org.starficz.starui.runtime.StarUIPanelPlugin
 import org.starficz.starui.runtime.VanillaStoreEntry
 import org.starficz.starui.runtime.nodeFor
 import org.starficz.starui.vanilla.applyAnchor
+import org.starficz.starui.vanilla.getChildrenNonCopy
+import org.starficz.starui.vanilla.ReflectionUtils.invoke
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
+private fun weakSibling(component: UIComponentAPI): (UIPanelAPI) -> UIComponentAPI? {
+    val ref = WeakReference(component)
+    return { ref.get() }
+}
+
 /** Where [inject] puts its container among the panel's children. */
-enum class InjectPlacement {
+sealed class InjectPlacement {
     /** Added last: drawn over the panel's other children, and the first to get input. */
-    Top,
-    /** Sent to the bottom: drawn under the panel's other children. */
-    Bottom,
+    data object Top : InjectPlacement()
+
+    /** Placed first: drawn under the panel's other children (without reordering the host panel in its own parent). */
+    data object Bottom : InjectPlacement()
+
+    /**
+     * Placed immediately below the sibling returned by [sibling], or at [Top] if [sibling] returns `null` or is not
+     * a child of the host panel. Re-evaluated after `clearChildren()`.
+     */
+    class Below(val sibling: (host: UIPanelAPI) -> UIComponentAPI?) : InjectPlacement() {
+        /** Places the container immediately below [component] (held weakly so cleared siblings can be collected). */
+        constructor(component: UIComponentAPI) : this(weakSibling(component))
+    }
+
+    /**
+     * Placed immediately above the sibling returned by [sibling], or at [Top] if [sibling] returns `null` or is not
+     * a child of the host panel. Re-evaluated after `clearChildren()`.
+     */
+    class Above(val sibling: (host: UIPanelAPI) -> UIComponentAPI?) : InjectPlacement() {
+        /** Places the container immediately above [component] (held weakly so cleared siblings can be collected). */
+        constructor(component: UIComponentAPI) : this(weakSibling(component))
+    }
 }
 
 /**
@@ -174,9 +200,43 @@ internal object Injections {
         // bottom left). Not stored as its anchor, so the caller's own placement afterwards (position.belowLeft...)
         // stays: layouts re-apply only anchors that were asked for.
         if (nodeFor(container).anchor == null) container.applyAnchor(Anchor.inside.topLeft.ofParent())
-        if (entry.placement == InjectPlacement.Bottom) host.sendToBottom(container)
+        placeInHost(host, container, entry.placement)
         entry.container = WeakReference(container)
         return container
+    }
+
+    /**
+     * Positions [container] locally inside [host]'s child list according to [placement]. Uses `getChildrenNonCopy()`
+     * plus `setNeedToCopy(true)` instead of `host.sendToBottom()`, which recursively reorders every ancestor panel up
+     * to the screen root.
+     */
+    private fun placeInHost(host: UIPanelAPI, container: CustomPanelAPI, placement: InjectPlacement) {
+        if (placement is InjectPlacement.Top) return
+        @Suppress("UNCHECKED_CAST")
+        val live = host.getChildrenNonCopy() as MutableList<UIComponentAPI>
+        val curIdx = live.indexOfFirst { it === container }
+        if (curIdx < 0) return
+        val targetIdx = when (placement) {
+            InjectPlacement.Top -> return
+            InjectPlacement.Bottom -> 0
+            is InjectPlacement.Below -> {
+                val ref = placement.sibling(host) ?: return
+                val refIdx = live.indexOfFirst { it === ref }
+                if (refIdx < 0 || ref === container) return
+                if (curIdx < refIdx) refIdx - 1 else refIdx
+            }
+            is InjectPlacement.Above -> {
+                val ref = placement.sibling(host) ?: return
+                val refIdx = live.indexOfFirst { it === ref }
+                if (refIdx < 0 || ref === container) return
+                if (curIdx < refIdx) refIdx else refIdx + 1
+            }
+        }
+        if (targetIdx == curIdx) return
+        live.removeAt(curIdx)
+        live.add(targetIdx, container)
+        // readable engine method: the panel renders and dispatches input from a cached copy of the list
+        (host as Any).invoke("setNeedToCopy", true)
     }
 
     /**
@@ -209,8 +269,9 @@ internal object Injections {
     fun beforeRender(component: Any?) {
         val host = component as? UIPanelAPI ?: return
         synchronized(pendingHosts) {
-            if (pendingHosts.remove(host) == null) return
+            val removed = pendingHosts.remove(host) != null
             hasPending = pendingHosts.isNotEmpty()
+            if (!removed) return
         }
         val records = recordsOf(host, create = false) ?: return
         // only the entries the clear dropped: one ended by dispose or removeComponent stays ended

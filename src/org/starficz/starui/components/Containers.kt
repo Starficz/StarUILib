@@ -11,6 +11,7 @@ import org.starficz.starui.layout.*
 import org.starficz.starui.modifier.actual
 import org.starficz.starui.modifier.Modifier
 import org.starficz.starui.modifier.PaddingValues
+import org.starficz.starui.patches.ScrollWheelPatch
 import org.starficz.starui.runtime.*
 import org.starficz.starui.vanilla.*
 import org.starficz.starui.vanilla.ReflectionUtils.invoke
@@ -122,15 +123,15 @@ internal fun UIPanelAPI.containerPanel(slot: ChildSlot, size: ImageSize): Pair<C
 }
 
 /**
- * The vanilla [ScrollPanelAPI] of a scrolling container: a [Column], [Row], [Box] or [CustomPanel] whose `overflow`
- * scrolls on at least one axis. Use it to read or change the scroll position (`scrollToY`, `ensureVisible`, the
- * offsets) and for the rest of [ScrollPanelAPI]. `null` for any other panel.
+ * The vanilla [ScrollPanelAPI] of a scrolling container: a [Column], [Row], [Box], [FlowRow] or [CustomPanel] whose
+ * `overflow` scrolls on at least one axis, or a bounded-height [Table]. Use it to read or change the scroll position
+ * (`scrollToY`, `ensureVisible`, the offsets) and for the rest of [ScrollPanelAPI]. `null` for any other panel.
  *
- * The container itself is the scroll panel's content, so its size is the size of the scrolled content, not of the
- * visible area.
+ * For an `overflow` container, the container itself is the scroll panel's content, so its size is the size of the
+ * scrolled content, not of the visible area.
  */
 val CustomPanelAPI.scrollPanel: ScrollPanelAPI?
-    get() = (plugin as? StarUIPanelPlugin)?.scrollHost
+    get() = (plugin as? StarUIPanelPlugin)?.let { it.scrollHost ?: it.ownedScrollPanel }
 
 /**
  * [key] is a utility function that is used to "group" or "key" a block of components inside a builder. This is
@@ -320,8 +321,16 @@ internal fun UIPanelAPI.containerParts(slot: ChildSlot, size: Size, overflow: Ov
     StarUIPanelPlugin.getOrCreate(host.contentContainer).layoutEngine = PassThroughLayoutEngine
     val hostPlugin = StarUIPanelPlugin.getOrCreate(host)
     hostPlugin.scrollContent = plugin
+    ScrollWheelPatch.hasAnyScrollPanels = true
     hostPlugin.wheelEnabled = theme.useMouseWheel
-    hostPlugin.layoutEngine = ViewportLayoutEngine(host, plugin, overflow, size.toNodeSize())
+    hostPlugin.layoutEngine = ViewportLayoutEngine(
+        host = host,
+        content = plugin,
+        overflow = overflow,
+        size = size.toNodeSize(),
+        reserveScrollbarSpace = theme.reserveScrollbarSpace && theme.showScrollbars,
+        isLeftScrollbar = theme.isLeftScrollbar
+    )
     return ContainerParts(panel, plugin, host, hostPlugin)
 }
 
@@ -599,3 +608,68 @@ fun UIPanelAPI.Row(
     overflow = overflow,
     builder = builder
 )
+
+/**
+ * A layout component that places its children left to right and wraps onto a new line whenever the next child would
+ * exceed the available width, as in vanilla's tag and filter chip banks.
+ *
+ * By default it wraps at the width its container offers (or its own exact width) and shrinks to its widest line;
+ * pass `Size.fillMaxWidth()` to stretch backgrounds, borders or [horizontalAlignment] across the full width. Inside
+ * an unbounded width it lays out as a single line.
+ *
+ * Children cannot fill width (`Axis.FillMax` width, including [FlexSpacer]): greedy line wrapping requires each
+ * child's intrinsic or exact width. Children that fill height stretch to their line's height (once the other
+ * children on that line establish it). All children stay flat inside one scope, so reflowing across lines keeps
+ * reused components alive.
+ *
+ * Example usage:
+ *
+ * ```kotlin
+ * FlowRow(Size.fillMaxWidth(), spacing = 3f) {
+ *     for (tag in tags) key(tag) {
+ *         AreaCheckbox(tag, checked = tag in selected.value) { toggle(tag) }
+ *     }
+ * }
+ * ```
+ *
+ * @param size the size of the [FlowRow]. By default it wraps at the available width and fits its lines
+ * @param modifier the [Modifier] to be applied to this flow row
+ * @param horizontalAlignment how each line is aligned horizontally within the [FlowRow]
+ * @param verticalAlignment how shorter children are aligned vertically within their own line
+ * @param spacing the horizontal gap between neighbouring children on the same line
+ * @param crossAxisSpacing the vertical gap between neighbouring lines (defaults to [spacing])
+ * @param overflow what happens to children that do not fit in the [FlowRow], per axis. See [Overflow]
+ * @param builder the content of the [FlowRow]. It runs again when a [UIState] it read changes
+ * @return the [FlowRow]'s panel
+ * @see Row
+ * @see Column
+ */
+fun UIPanelAPI.FlowRow(
+    size: Size = Size.wrapContent(),
+    modifier: Modifier = Modifier,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Left,
+    verticalAlignment: Alignment.Vertical = Alignment.Top,
+    spacing: Float = 0f,
+    crossAxisSpacing: Float = spacing,
+    overflow: Overflow = Overflow.Visible,
+    builder: (@StarUIDsl CustomPanelAPI).() -> Unit = {}
+): CustomPanelAPI {
+    checkDslTarget()
+    val slot = childSlot("FlowRow", overflow)
+    val parts = containerParts(slot, size, overflow)
+    val engine = (parts.plugin.layoutEngine as? FlowLayoutEngine)
+        ?: FlowLayoutEngine(parts.plugin).also { parts.plugin.layoutEngine = it }
+    if (engine.horizontalAlignValue != horizontalAlignment.alignValue ||
+        engine.verticalAlignValue != verticalAlignment.alignValue ||
+        engine.spacing != spacing ||
+        engine.crossAxisSpacing != crossAxisSpacing) {
+        engine.horizontalAlignValue = horizontalAlignment.alignValue
+        engine.verticalAlignValue = verticalAlignment.alignValue
+        engine.spacing = spacing
+        engine.crossAxisSpacing = crossAxisSpacing
+        engine.forgetPlacements()
+    }
+    parts.register(slot, size, modifier)
+    parts.plugin.attachScope("FlowRow", builder) { parts.panel.builder() }
+    return parts.panel
+}

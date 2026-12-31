@@ -6,6 +6,8 @@ import com.fs.starfarer.api.ui.ButtonAPI
 import com.fs.starfarer.api.ui.CustomPanelAPI
 import com.fs.starfarer.api.ui.LabelAPI
 import com.fs.starfarer.api.ui.TooltipMakerAPI
+import com.fs.starfarer.api.ui.UIComponentAPI
+import com.fs.starfarer.ui.impl.StandardTooltipV2Expandable
 import org.starficz.starui.*
 import org.starficz.starui.components.*
 import org.starficz.starui.modifier.*
@@ -14,6 +16,7 @@ import org.starficz.starui.vanilla.ReflectionUtils.invoke
 import org.starficz.starui.vanilla.VanillaColors
 import org.starficz.starui.vanilla.addToOverlay
 import org.starficz.starui.vanilla.addTooltip
+import org.starficz.starui.vanilla.addVanillaTooltip
 import org.starficz.starui.vanilla.allChildrenWithMethod
 import org.starficz.starui.vanilla.autoSize
 import org.starficz.starui.vanilla.bottom
@@ -25,6 +28,7 @@ import org.starficz.starui.vanilla.findChildWithMethod
 import org.starficz.starui.vanilla.forceSlideIn
 import org.starficz.starui.vanilla.forceSlideOut
 import org.starficz.starui.vanilla.getChildrenNonCopy
+import org.starficz.starui.vanilla.hasTooltip
 import org.starficz.starui.vanilla.isEnabled
 import org.starficz.starui.vanilla.isSlidIn
 import org.starficz.starui.vanilla.isSlidOut
@@ -34,6 +38,7 @@ import org.starficz.starui.vanilla.lastComponent
 import org.starficz.starui.vanilla.left
 import org.starficz.starui.vanilla.mouseoverHighlightFader
 import org.starficz.starui.vanilla.removeFromOverlay
+import org.starficz.starui.vanilla.removeTooltip
 import org.starficz.starui.vanilla.renderShadows
 import org.starficz.starui.vanilla.right
 import org.starficz.starui.vanilla.setAbsoluteLocation
@@ -93,8 +98,34 @@ fun registerToolkitTests() {
 
         button.setTooltipOffsetFromCenter(5f, 5f)
         button.setTooltipPositionRelativeToAnchor(0f, 0f, holder)
-        button.addTooltip(TooltipMakerAPI.TooltipLocation.ABOVE, 200f) { it.addPara("tip", 0f) }
-        expect(button.invoke("getTooltipLogic") != null, "addTooltip sets vanilla's tooltip on the component")
+        for (loc in TooltipMakerAPI.TooltipLocation.entries) {
+            val err = thrown {
+                button.addTooltip(loc, 200f, margin = 8f, bgAlpha = 1f) { it.addPara("tip $loc", 0f) }
+                button.invoke("showTooltip", null)
+            }
+            expect(err == null, "addTooltip with margin=8f and bgAlpha=1f works for $loc (got $err)")
+        }
+        expect(button.hasTooltip(), "addTooltip sets vanilla's tooltip on the component")
+        val shownTip = button.invoke("getTooltip") as? UIComponentAPI
+        expect(shownTip != null && shownTip.parent === root, "shown tooltip is attached to root")
+        button.removeTooltip(immediate = true)
+        expect(!button.hasTooltip() && shownTip?.parent == null, "removeTooltip(immediate = true) clears logic and detaches from root")
+
+        // addVanillaTooltip preserves existing beforeShowing and applies bgAlpha
+        var preRan = false
+        val vanillaTip = StandardTooltipV2Expandable.createTextTooltip(200f, "vanilla tip")
+        vanillaTip.setBeforeShowing(Runnable { preRan = true })
+        button.addVanillaTooltip(vanillaTip, TooltipMakerAPI.TooltipLocation.RIGHT, margin = 6f, bgAlpha = 0.95f)
+        button.invoke("showTooltip", null)
+        expect(preRan, "addVanillaTooltip chains and runs existing beforeShowing")
+        expect(vanillaTip.parent === root, "addVanillaTooltip shows on root")
+        button.removeTooltip(immediate = true)
+        expect(vanillaTip.parent == null && !button.hasTooltip(), "removeTooltip(immediate = true) detaches vanilla tooltip")
+
+        // addVanillaTooltip rejects non-StandardTooltipV2 components cleanly
+        val badErr = thrown { button.addVanillaTooltip(holder) }
+        expect(badErr is IllegalArgumentException, "addVanillaTooltip rejects non-StandardTooltipV2 (got $badErr)")
+
         button.setMouseOverPad(2f, 2f, 2f, 2f)
 
         button.setSlideData(0f, -50f, 0.2f, 0.2f)

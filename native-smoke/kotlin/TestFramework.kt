@@ -214,6 +214,7 @@ object StarUITestSuite {
         if (groups.isNotEmpty()) return
         registerContractTests()
         registerStackTests()
+        registerFlowRowTests()
         registerBoxTests()
         registerModifierVisualTests()
         registerAnchorTests()

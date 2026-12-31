@@ -2,9 +2,9 @@
 
 A Compose-style Kotlin DSL for building Starsector UI out of the game's own UI elements.
 
-**Alpha (1.0.0-alpha.4).** The API may still change before 1.0.0.
+**Alpha (1.0.0-alpha.5).** The API may still change before 1.0.0.
 
-Requires LazyLib and PatchLib. Built for Starsector 0.98.5a-RC6.
+Requires LazyLib and PatchLib. Built for Starsector 0.98.5a-RC10.
 
 ## Example
 
@@ -27,13 +27,15 @@ To add UI to a vanilla panel that isn't one of the `StarUIPlugin` screens, call 
 
 ## Showcase
 
-Press **Ctrl + Shift + U** on the title screen, in the campaign or in combat to open the showcase: a page for every
-feature, each with a live demo next to the code that makes it, ready to copy. The pages for campaign parts (fleets,
-cargo, the sector map) need a game loaded. Press the same keys again, or Close, to leave it.
+With `devMode` enabled in Starsector's `settings.json`, press **Ctrl + Shift + U** on the title screen, in the
+campaign or in combat to open the showcase: a page for every feature, each with a live demo next to the code that
+makes it, ready to copy. The pages for campaign parts (fleets, cargo, the sector map) need a game loaded. Press the
+same keys again, or Close, to leave it.
 
 Every public class and function has KDoc, and `jars/StarUILib.jar` carries the sources next to its classes.
 If IntelliJ shows no KDoc, add the same jar as the library's sources (Project Structure > Libraries > the library >
-`+` > the jar): hover and Quick Documentation then show it, and navigation opens the sources.
+`+` > the jar): hover and Quick Documentation then show it, and navigation opens the sources. For a quick single-file
+reference of every public signature, parameter default, and return type, see [API.md](API.md).
 
 Forum thread: https://fractalsoftworks.com/forum/index.php?topic=36412. Ping @Starficz on the USC Discord for help.
 

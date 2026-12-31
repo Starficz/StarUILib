@@ -6,6 +6,7 @@ import org.starficz.starui.*
 import org.starficz.starui.modifier.Modifier
 import org.starficz.starui.modifier.PaddingValues
 import org.starficz.starui.runtime.StarUIPanelPlugin
+import org.starficz.starui.runtime.nodeOf
 import org.starficz.starui.vanilla.*
 import org.starficz.starui.vanilla.ReflectionUtils.invoke
 import java.awt.Color
@@ -34,6 +35,10 @@ import java.awt.Color
  *   `Modifier.padding` adds to it
  * @param font the font of the text
  * @param placeholder the optional placeholder to be displayed when the text is empty
+ * @param enabled whether the text field accepts input; when `false`, focus is released and vanilla draws a dimmed
+ *   overlay
+ * @param onSubmit called with the field's text when the player presses Enter or Numpad Enter while focused (vanilla's
+ *   error buzz is suppressed while set)
  * @return the vanilla text field
  */
 fun UIPanelAPI.TextField(
@@ -42,7 +47,9 @@ fun UIPanelAPI.TextField(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = StarUITheme.current.textField.contentPadding,
     font: Font = StarUITheme.current.textField.font,
-    placeholder: String? = null
+    placeholder: String? = null,
+    enabled: Boolean = true,
+    onSubmit: ((String) -> Unit)? = null
 ): TextFieldAPI {
     checkDslTarget()
 
@@ -57,16 +64,20 @@ fun UIPanelAPI.TextField(
     val textField: TextFieldAPI = slot.reused() ?: run {
         // what TooltipMakerAPI.addTextField does: vanilla's text field with a 3 px inner pad
         val made = Global.getSettings().createTextField("", font.path)
-        made.invoke("setPad", 3f)
+        made.setPad(3f)
         this.addComponent(made)
-        if (placeholder != null) made.invoke("setHint", placeholder)
+        if (placeholder != null) made.setHint(placeholder)
         made
     }
     finishLeaf(slot, textField, size, modifier, intrinsic = calcIntrinsic(), contentPadding = contentPadding,
         measure = { _, _ -> calcIntrinsic() })
+    if (textField.isEnabled != enabled) textField.isEnabled = enabled
+    // Suppress vanilla's ui_typer_buzz on Enter when onSubmit handles submission (0.98.5a-RC10: com.fs.starfarer.ui.new)
+    textField.invoke("setCallTabPressedOnEnter", onSubmit != null)
 
     if (textField.text != bind.peek()) textField.text = bind.peek()
     val plugin = StarUIPanelPlugin.getOrCreate(textField)
+    plugin.onTextFieldSubmit = onSubmit
     bind.bindTo(plugin) { newValue ->
         if (textField.text != newValue) textField.text = newValue
     }
@@ -103,6 +114,10 @@ fun UIPanelAPI.TextField(
  * @param textAlign the alignment of the text within the button
  * @param cutStyle which corners of the button are cut off
  * @param shortcut a `Keyboard.KEY_*` code that also presses the button, or `null` for none
+ * @param shortcutPutLast when `true` (default), appends `"[Key]"` to the label; when `false`, underlines the
+ *   matching letter inline in yellow if present in [text] (and automatically falls back to `"[Key]"` when the letter
+ *   is absent or the key name is longer than one character, matching vanilla `ButtonAPI.setShortcut(key, false)`)
+ * @param enabled whether the button can be pressed; a disabled button greys out while keeping its `Modifier.tooltip`
  * @param onClick called when this button is clicked
  * @return the vanilla button
  */
@@ -117,6 +132,8 @@ fun UIPanelAPI.Button(
     textAlign: TextAlign = StarUITheme.current.button.textAlign,
     cutStyle: CutStyle = StarUITheme.current.button.cutStyle,
     shortcut: Int? = null,
+    shortcutPutLast: Boolean = true,
+    enabled: Boolean = true,
     onClick: (() -> Unit)? = null
 ): ButtonAPI {
     checkDslTarget()
@@ -125,12 +142,20 @@ fun UIPanelAPI.Button(
     fun calcIntrinsic(): Pair<Float, Float> = VanillaFactory.measure(made?.text ?: text, font.font)
 
     // Colours, font, alignment, cut style and shortcut are fixed when a native button is made; the label is not.
-    val slot = childSlot("Button", listOf(color, backgroundColor, font, textAlign, cutStyle, shortcut))
+    val slot = childSlot("Button", listOf(color, backgroundColor, font, textAlign, cutStyle, shortcut, shortcutPutLast))
     val reused: ButtonAPI? = slot.reused()
     val btn: ButtonAPI
     if (reused != null) {
         btn = reused
-        if (btn.text != text) btn.text = text
+        if (shortcut != null) {
+            val prevNode = nodeOf(btn)
+            if (prevNode?.logicalText != text || btn.text != prevNode.formattedText) {
+                btn.text = text
+                btn.setShortcut(shortcut, shortcutPutLast)
+            }
+        } else if (btn.text != text) {
+            btn.text = text
+        }
         btn.clearOnClick()
     } else {
         val (initW, initH) = getInitialBounds(size, calcIntrinsic(), contentPadding)
@@ -146,18 +171,38 @@ fun UIPanelAPI.Button(
             }
             addButton(text, null, color, backgroundColor, textAlign.toVanilla(), cutStyle, initW, initH, 0f)
         }
-        shortcut?.let { btn.setShortcut(it, true) }
+        shortcut?.let { btn.setShortcut(it, shortcutPutLast) }
         this.addComponent(btn)
         btn.clearScratchOffsets()
     }
     made = btn
 
-    finishLeaf(slot, btn, size, modifier, intrinsic = calcIntrinsic(), contentPadding = contentPadding,
+    val node = finishLeaf(slot, btn, size, modifier, intrinsic = calcIntrinsic(), contentPadding = contentPadding,
         measure = { _, _ -> calcIntrinsic() })
+    node.logicalText = text
+    node.formattedText = btn.text
+    if (btn.isEnabled != enabled) btn.isEnabled = enabled
     if (onClick != null) btn.onClick(onClick)
 
     return btn
 }
+
+@Deprecated(message = "Binary compatibility", level = DeprecationLevel.HIDDEN)
+fun UIPanelAPI.Button(
+    text: String,
+    size: Size = StarUITheme.current.button.size,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = StarUITheme.current.button.contentPadding,
+    color: Color = StarUITheme.current.button.color ?: Global.getSettings().basePlayerColor,
+    backgroundColor: Color = StarUITheme.current.button.backgroundColor ?: Global.getSettings().darkPlayerColor,
+    font: ButtonFont = StarUITheme.current.button.font,
+    textAlign: TextAlign = StarUITheme.current.button.textAlign,
+    cutStyle: CutStyle = StarUITheme.current.button.cutStyle,
+    shortcut: Int? = null,
+    onClick: (() -> Unit)? = null
+): ButtonAPI = Button(
+    text, size, modifier, contentPadding, color, backgroundColor, font, textAlign, cutStyle, shortcut, true, true, onClick
+)
 
 /**
  * Area checkboxes allow the player to turn an option on or off: a vanilla button that stays pressed while it is
@@ -189,6 +234,7 @@ fun UIPanelAPI.Button(
  * @param font the font of the text. `null` is vanilla's area checkbox font
  * @param leftAlign whether the text is aligned to the left instead of centred
  * @param buttonGroup the group this button belongs to, or `null` for none
+ * @param enabled whether the button can be toggled; a disabled button greys out while keeping its `Modifier.tooltip`
  * @return the vanilla button
  * @see FilterGroup
  * @see RadioGroup
@@ -204,11 +250,106 @@ fun UIPanelAPI.AreaCheckbox(
     brightColor: Color = StarUITheme.current.areaCheckbox.brightColor ?: Global.getSettings().brightPlayerColor,
     font: Font? = StarUITheme.current.areaCheckbox.font,
     leftAlign: Boolean = StarUITheme.current.areaCheckbox.leftAlign,
-    buttonGroup: ButtonGroup? = null
+    buttonGroup: ButtonGroup? = null,
+    enabled: Boolean = true
 ): ButtonAPI {
     checkDslTarget()
     requireBindFor(buttonGroup, bind, "AreaCheckbox")
+    val button = nativeAreaCheckbox(text, size, modifier, contentPadding, baseColor, darkColor, brightColor, font, leftAlign, enabled)
+    bindChecked(button, bind, buttonGroup)
+    return button
+}
 
+@Deprecated(message = "Binary compatibility", level = DeprecationLevel.HIDDEN)
+fun UIPanelAPI.AreaCheckbox(
+    text: String,
+    bind: UIState<Boolean>? = null,
+    size: Size = StarUITheme.current.areaCheckbox.size,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = StarUITheme.current.areaCheckbox.contentPadding,
+    baseColor: Color = StarUITheme.current.areaCheckbox.baseColor ?: Global.getSettings().basePlayerColor,
+    darkColor: Color = StarUITheme.current.areaCheckbox.darkColor ?: Global.getSettings().darkPlayerColor,
+    brightColor: Color = StarUITheme.current.areaCheckbox.brightColor ?: Global.getSettings().brightPlayerColor,
+    font: Font? = StarUITheme.current.areaCheckbox.font,
+    leftAlign: Boolean = StarUITheme.current.areaCheckbox.leftAlign,
+    buttonGroup: ButtonGroup? = null
+): ButtonAPI = AreaCheckbox(
+    text, bind, size, modifier, contentPadding, baseColor, darkColor, brightColor, font, leftAlign, buttonGroup, true
+)
+
+/**
+ * Controlled [AreaCheckbox] driven by a boolean [checked] state and an [onClick] callback: ideal for single-value
+ * enum banks, nullable filters, or `Set<T>` selections without maintaining parallel `UIState<Boolean>` lists.
+ *
+ * Because vanilla's area checkbox flips `isChecked` before calling listeners, this overload restores [checked] first
+ * and then invokes [onClick], so clicking an already-selected radio option never visually unchecks it when no rebuild
+ * occurs.
+ *
+ * Example usage:
+ *
+ * ```kotlin
+ * val filter = mutableStateOf<HullSize?>(null)
+ * Row(spacing = 4f) {
+ *     AreaCheckbox("All", filter.value == null) { filter.value = null }
+ *     AreaCheckbox("Frigate", filter.value == HullSize.FRIGATE) { filter.value = HullSize.FRIGATE }
+ * }
+ * ```
+ *
+ * @param text the text displayed on the button
+ * @param checked whether the button is currently selected
+ * @param size the size of the [AreaCheckbox]. By default it wraps its text plus [contentPadding]
+ * @param modifier the [Modifier] to be applied to this button
+ * @param contentPadding the spacing values to apply internally between the button's edges and its text.
+ *   `Modifier.padding` adds to it
+ * @param baseColor the colour of the glow while the cursor is over the button. By default the player faction's UI
+ *   colour
+ * @param darkColor the colour of the border, and of the fill while the button is on. By default the player
+ *   faction's dark UI colour
+ * @param brightColor the colour of the text. By default the player faction's bright UI colour
+ * @param font the font of the text. `null` is vanilla's area checkbox font
+ * @param leftAlign whether the text is aligned to the left instead of centred
+ * @param enabled whether the button can be pressed; a disabled button greys out while keeping its `Modifier.tooltip`
+ * @param onClick called when the button is clicked
+ * @return the vanilla button
+ */
+fun UIPanelAPI.AreaCheckbox(
+    text: String,
+    checked: Boolean,
+    size: Size = StarUITheme.current.areaCheckbox.size,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = StarUITheme.current.areaCheckbox.contentPadding,
+    baseColor: Color = StarUITheme.current.areaCheckbox.baseColor ?: Global.getSettings().basePlayerColor,
+    darkColor: Color = StarUITheme.current.areaCheckbox.darkColor ?: Global.getSettings().darkPlayerColor,
+    brightColor: Color = StarUITheme.current.areaCheckbox.brightColor ?: Global.getSettings().brightPlayerColor,
+    font: Font? = StarUITheme.current.areaCheckbox.font,
+    leftAlign: Boolean = StarUITheme.current.areaCheckbox.leftAlign,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null
+): ButtonAPI {
+    checkDslTarget()
+    val button = nativeAreaCheckbox(text, size, modifier, contentPadding, baseColor, darkColor, brightColor, font, leftAlign, enabled)
+    button.isChecked = checked
+    button.onClick {
+        // Vanilla flips isChecked before invoking listeners; restore the controlled value first so a no-op click
+        // (such as clicking the already-selected radio option) does not visually uncheck the button.
+        button.isChecked = checked
+        onClick?.invoke()
+    }
+    return button
+}
+
+private fun UIPanelAPI.nativeAreaCheckbox(
+    text: String,
+    size: Size,
+    modifier: Modifier,
+    contentPadding: PaddingValues,
+    baseColor: Color,
+    darkColor: Color,
+    brightColor: Color,
+    font: Font?,
+    leftAlign: Boolean,
+    enabled: Boolean
+): ButtonAPI {
     fun calcIntrinsic(): Pair<Float, Float> = VanillaFactory.measure(text, font)
 
     val slot = childSlot("AreaCheckbox", listOf(text, baseColor, darkColor, brightColor, font, leftAlign))
@@ -229,7 +370,7 @@ fun UIPanelAPI.AreaCheckbox(
 
     finishLeaf(slot, button, size, modifier, intrinsic = calcIntrinsic(), contentPadding = contentPadding,
         measure = { _, _ -> calcIntrinsic() })
-    bindChecked(button, bind, buttonGroup)
+    if (button.isEnabled != enabled) button.isEnabled = enabled
     return button
 }
 
@@ -255,11 +396,13 @@ fun UIPanelAPI.AreaCheckbox(
  * @param modifier the [Modifier] to be applied to this checkbox
  * @param contentPadding the spacing values to apply internally between the checkbox's edges and its content.
  *   `Modifier.padding` adds to it
- * @param checkboxSize the size of the box: vanilla's small (16 pixels) or large (24 pixels) one. `null` is the small
- *   one
+ * @param checkboxSize the size of the box: vanilla's tiny (12 pixels), small (20 pixels) or large (28 pixels) one.
+ *   `null` is the small one
  * @param font the font of the label
  * @param color the colour of the box and label. By default the player faction's UI colour
  * @param buttonGroup the group this checkbox belongs to, or `null` for none
+ * @param enabled whether the checkbox can be toggled; a disabled checkbox greys out while keeping its
+ *   `Modifier.tooltip`
  * @return the vanilla checkbox, a [ButtonAPI]
  * @see FilterGroup
  * @see RadioGroup
@@ -273,15 +416,78 @@ fun UIPanelAPI.Checkbox(
     checkboxSize: ButtonAPI.UICheckboxSize? = StarUITheme.current.checkbox.checkboxSize,
     font: Font = StarUITheme.current.checkbox.font,
     color: Color = StarUITheme.current.checkbox.color ?: Global.getSettings().basePlayerColor,
-    buttonGroup: ButtonGroup? = null
+    buttonGroup: ButtonGroup? = null,
+    enabled: Boolean = true
 ): ButtonAPI {
     checkDslTarget()
     requireBindFor(buttonGroup, bind, "Checkbox")
+    val button = nativeCheckbox(text, size, modifier, contentPadding, checkboxSize, font, color, enabled)
+    bindChecked(button, bind, buttonGroup)
+    return button
+}
 
+/**
+ * Controlled [Checkbox] driven by a boolean [checked] state and an [onCheckedChange] callback.
+ *
+ * Restores [checked] before calling [onCheckedChange] with the requested new value (`!checked`) so a callback that
+ * declines the change never leaves the vanilla tick out of sync.
+ *
+ * @param text the label shown next to the box, or `null` for a box alone
+ * @param checked whether the box is currently ticked
+ * @param size the size of the [Checkbox]. By default it wraps the box and its label plus [contentPadding]
+ * @param modifier the [Modifier] to be applied to this checkbox
+ * @param contentPadding the spacing values to apply internally between the checkbox's edges and its content.
+ *   `Modifier.padding` adds to it
+ * @param checkboxSize the size of the box: vanilla's tiny (12 pixels), small (20 pixels) or large (28 pixels) one.
+ *   `null` is the small one
+ * @param font the font of the label
+ * @param color the colour of the box and label. By default the player faction's UI colour
+ * @param enabled whether the checkbox can be toggled; a disabled checkbox greys out while keeping its
+ *   `Modifier.tooltip`
+ * @param onCheckedChange called with the toggled value (`!checked`) when clicked
+ * @return the vanilla checkbox, a [ButtonAPI]
+ */
+fun UIPanelAPI.Checkbox(
+    text: String? = null,
+    checked: Boolean,
+    size: Size = StarUITheme.current.checkbox.size,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = StarUITheme.current.checkbox.contentPadding,
+    checkboxSize: ButtonAPI.UICheckboxSize? = StarUITheme.current.checkbox.checkboxSize,
+    font: Font = StarUITheme.current.checkbox.font,
+    color: Color = StarUITheme.current.checkbox.color ?: Global.getSettings().basePlayerColor,
+    enabled: Boolean = true,
+    onCheckedChange: ((Boolean) -> Unit)? = null
+): ButtonAPI {
+    checkDslTarget()
+    val button = nativeCheckbox(text, size, modifier, contentPadding, checkboxSize, font, color, enabled)
+    button.isChecked = checked
+    button.onClick {
+        button.isChecked = checked
+        onCheckedChange?.invoke(!checked)
+    }
+    return button
+}
+
+private fun UIPanelAPI.nativeCheckbox(
+    text: String?,
+    size: Size,
+    modifier: Modifier,
+    contentPadding: PaddingValues,
+    checkboxSize: ButtonAPI.UICheckboxSize?,
+    font: Font,
+    color: Color,
+    enabled: Boolean
+): ButtonAPI {
     fun calcIntrinsic(): Pair<Float, Float> {
-        val (tw, th) = if (text != null) VanillaFactory.measure(text, font) else Pair(0f, 0f)
-        val boxSize = if (checkboxSize == ButtonAPI.UICheckboxSize.LARGE) 24f else 16f
-        return Pair(tw + boxSize, maxOf(th, boxSize))
+        val (tw, th) = if (!text.isNullOrEmpty()) VanillaFactory.measure(text, font) else Pair(0f, 0f)
+        val boxSize = when (checkboxSize) {
+            ButtonAPI.UICheckboxSize.TINY -> 12f
+            ButtonAPI.UICheckboxSize.LARGE -> 28f
+            else -> 20f
+        }
+        val gap = if (!text.isNullOrEmpty()) 5f else 0f
+        return Pair(boxSize + gap + tw, maxOf(th, boxSize))
     }
 
     val slot = childSlot("Checkbox", listOf(text, checkboxSize, font, color))
@@ -296,9 +502,10 @@ fun UIPanelAPI.Checkbox(
         this.addComponent(button)
     }
 
-    finishLeaf(slot, button, size, modifier, intrinsic = calcIntrinsic(), contentPadding = contentPadding,
+    val node = finishLeaf(slot, button, size, modifier, intrinsic = calcIntrinsic(), contentPadding = contentPadding,
         measure = { _, _ -> calcIntrinsic() })
-    bindChecked(button, bind, buttonGroup)
+    node.logicalText = text
+    if (button.isEnabled != enabled) button.isEnabled = enabled
     return button
 }
 
@@ -347,12 +554,18 @@ private fun bindChecked(button: ButtonAPI, bind: UIState<Boolean>?, buttonGroup:
  * @param size the size of the [Slider]
  * @param modifier the [Modifier] to be applied to this slider
  * @param valueRange range of values that this slider can take
- * @param text the label vanilla draws on the bar, or `null` for none
- * @param barColor the colour of the filled part of the bar. `null` keeps vanilla's
- * @param widgetColor the colour of the handle. `null` keeps vanilla's
+ * @param text the label vanilla draws on the bar, or `null` for none (ignored when [labelFormat] is provided)
+ * @param barColor the colour of the filled part of the bar. Defaults to Starsector's `progressBarStandardColor`
+ *   (vanilla Settings blue-cyan)
+ * @param widgetColor the colour of the handle. Defaults to Starsector's `widgetBorderColorBright`
  * @param configure called on the vanilla [SliderAPI] each time the builder runs, for the setters this function
  *   does not cover: `configure = { setShowValueOnly(true) }`
  * @param step if set, the distance between two allowed values, counted from the start of [valueRange]
+ * @param labelFormat if set, enables label-only mode (`setShowLabelOnly(true)`) and formats the slider's current
+ *   value in place on build, drag, and state updates with zero scope rebuilds: `labelFormat = { "${it.toInt()}%" }`
+ * @param enabled whether the slider responds to dragging and hover highlighting
+ * @param onValueChange called with the new snapped value when the player drags the slider (not when [bind] is updated
+ *   programmatically)
  * @return the vanilla slider
  * @see ProgressBar
  */
@@ -362,22 +575,34 @@ fun UIPanelAPI.Slider(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..100f,
     text: String? = null,
-    barColor: Color? = StarUITheme.current.slider.barColor,
-    widgetColor: Color? = StarUITheme.current.slider.widgetColor,
+    barColor: Color = StarUITheme.current.slider.barColor
+        ?: Global.getSettings().getColor("progressBarStandardColor") ?: VanillaColors.base,
+    widgetColor: Color = StarUITheme.current.slider.widgetColor
+        ?: Global.getSettings().getColor("widgetBorderColorBright") ?: VanillaColors.bright,
     configure: (SliderAPI.() -> Unit)? = null,
-    step: Float? = null
+    step: Float? = null,
+    labelFormat: ((Float) -> String)? = null,
+    enabled: Boolean = true,
+    onValueChange: ((Float) -> Unit)? = null
 ): BoxedUISlider {
     val slider = nativeSlider("Slider", text, valueRange, size, modifier)
     slider.setUserAdjustable(true)
     slider.isShowAdjustableIndicator = true
-    barColor?.let { slider.barColor = it }
-    widgetColor?.let { slider.widgetColor = it }
+    slider.isShowNoText = false
+    slider.setShowLabelOnly(labelFormat != null)
+    slider.setShowPercent(false)
+    slider.setShowPercentAndTitle(false)
+    slider.setShowValueOnly(false)
+    slider.barColor = barColor
+    slider.widgetColor = widgetColor
+    if (slider.isEnabled != enabled) slider.isEnabled = enabled
     configure?.invoke(slider)
 
     // Showing the state (clamped to the range) goes through setProgress too; the hook must not write that back.
     var showingState = false
     fun show(value: Float) {
         val clamped = value.coerceIn(slider.rangeMin, slider.rangeMax)
+        if (labelFormat != null) slider.setText(labelFormat(clamped))
         if (slider.progress == clamped) return
         showingState = true
         try { slider.progress = clamped; slider.forceSync() } finally { showingState = false }
@@ -393,9 +618,11 @@ fun UIPanelAPI.Slider(
         if (step != null && step > 0f) {
             value = (slider.rangeMin + Math.round((value - slider.rangeMin) / step) * step).coerceIn(slider.rangeMin, slider.rangeMax)
         }
-        if (bind.peek() != value) bind.value = value
+        val changed = bind.peek() != value
+        if (changed) bind.value = value
         // Vanilla sets the unsnapped value again on every drag event, release included: snap the bar back each time.
         show(value)
+        if (changed) onValueChange?.invoke(value)
     }
     return slider
 }
@@ -418,7 +645,7 @@ fun UIPanelAPI.Slider(
  * @param valueRange the values at the empty and the full end of the bar
  * @param text the label drawn on the bar, as it is, or `null` for none. (Vanilla's bar would add "value / max" after
  *   it; `configure = { setShowLabelOnly(false) }` brings that back.)
- * @param barColor the colour of the filled part of the bar. `null` keeps vanilla's
+ * @param barColor the colour of the filled part of the bar. Defaults to Starsector's `progressBarStandardColor`
  * @param configure called on the vanilla [SliderAPI] each time the builder runs, for the setters this function
  *   does not cover
  * @param animate whether the bar slides to a new [progress] instead of jumping to it
@@ -431,7 +658,8 @@ fun UIPanelAPI.ProgressBar(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..100f,
     text: String? = null,
-    barColor: Color? = StarUITheme.current.progressBar.barColor,
+    barColor: Color = StarUITheme.current.progressBar.barColor
+        ?: Global.getSettings().getColor("progressBarStandardColor") ?: VanillaColors.base,
     configure: (SliderAPI.() -> Unit)? = null,
     animate: Boolean = true
 ): BoxedUISlider {
@@ -441,7 +669,7 @@ fun UIPanelAPI.ProgressBar(
     // set both ways: a reused bar may have had a text, or none, before
     bar.isShowNoText = text == null
     bar.setShowLabelOnly(text != null)
-    barColor?.let { bar.barColor = it }
+    bar.barColor = barColor
     configure?.invoke(bar)
     val shown = progress.coerceIn(valueRange.start, valueRange.endInclusive)
     if (bar.progress != shown) {

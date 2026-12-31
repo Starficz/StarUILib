@@ -177,10 +177,21 @@ object StarUIManager {
         injectScreen(title) { it.addPanelToTitleScreen }
     }
 
-    /** The mission screen's core UI was shown (title screen, Missions, Refit; its one tab is the refit). */
+    /**
+     * The mission screen's core UI was shown with its active plugin (title screen Missions Refit, Variants Editor, or
+     * `showNewInstanceAsDialog`). Always rebuilds the screen overlay because `getMissionInstance()` reuses a single
+     * refit panel across opens without calling `clearChildren()`.
+     */
     internal fun onMissionRefitShown(missionUI: UIPanelAPI) {
         val refit = missionRefitPanel(missionUI) ?: return
+        refit.removeInjection(SCREEN_KEY)
         injectScreen(refit) { it.addPanelToRefitTab }
+    }
+
+    /** Clears any stale mission-refit overlay when the singleton reopens or its plugin is reset to null. */
+    internal fun onMissionRefitCleared(missionUI: UIPanelAPI) {
+        val refit = missionRefitPanel(missionUI) ?: return
+        refit.removeInjection(SCREEN_KEY)
     }
 
     /** The refit panel in the mission core UI's holo: the one being switched to, else the current one. */

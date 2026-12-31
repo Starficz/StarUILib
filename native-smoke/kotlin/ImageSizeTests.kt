@@ -13,6 +13,7 @@ import org.starficz.starui.modifier.anchor
 import org.starficz.starui.modifier.Modifier
 import org.starficz.starui.modifier.padding
 import org.starficz.starui.vanilla.BoxedUIImage
+import java.awt.Color
 
 private const val WOLF = "graphics/ships/wolf/wolf_base.png"
 private fun imageAt(x: Float, y: Float) = Modifier.anchor(Anchor.inside.topLeft.ofParent(x, y))
@@ -55,6 +56,52 @@ fun registerImageSizeTests() {
         near(inRow.w, 48f * 52f / 96f, "and the width follows")
         near(native.w, 52f, "ImageSize.native() stays the sprite's own width in a larger Box")
         near(native.h, 96f, "and height")
+        screenshot("final")
+    }
+
+    StarUITestSuite.group("image-tint-and-angle") {
+        val checkPath = Global.getSettings().getSpriteName("ui", "checkmark")
+        val sortPath = Global.getSettings().getSpriteName("ui", "sortIcon")
+        val styled = UIState(true)
+        lateinit var tinted: BoxedUIImage
+        lateinit var sort0: BoxedUIImage
+        lateinit var sort180: BoxedUIImage
+        lateinit var reused: BoxedUIImage
+        root.Row(Size.wrapContent(), imageAt(40f, 40f), spacing = 16f) {
+            tinted = Image(checkPath, Size.exact(32f, 32f), color = Color(220, 40, 40))
+            sort0 = Image(sortPath, Size.exact(32f, 32f), color = Color.WHITE, angle = 0f)
+            sort180 = Image(sortPath, Size.exact(32f, 32f), color = Color.WHITE, angle = 180f)
+            reused = Image(
+                checkPath,
+                Size.exact(32f, 32f),
+                color = if (styled.value) Color(40, 220, 40) else null,
+                angle = if (styled.value) 180f else 0f
+            )
+        }
+        frame()
+        val firstReused = reused
+        expect(tinted.color == Color(220, 40, 40), "Image applies color tint to BoxedUIImage")
+        val redFrac = fraction(tinted.position.x, tinted.position.y, tinted.w, tinted.h) { it.r > 140 && it.g < 80 && it.b < 80 }
+        expect(redFrac > 0.05f, "red-tinted white checkmark renders red pixels (fraction $redFrac)")
+
+        expect(sort0.angle == 0f && sort180.angle == 180f, "Image applies angle to BoxedUIImage")
+        val lit = { c: Rgb -> c.r > 140 && c.g > 140 && c.b > 140 }
+        val top0 = fraction(sort0.position.x, sort0.position.y + 16f, 32f, 16f, lit)
+        val bot0 = fraction(sort0.position.x, sort0.position.y, 32f, 16f, lit)
+        val top180 = fraction(sort180.position.x, sort180.position.y + 16f, 32f, 16f, lit)
+        val bot180 = fraction(sort180.position.x, sort180.position.y, 32f, 16f, lit)
+        expect((top0 > bot0 && bot180 > top180) || (bot0 > top0 && top180 > bot180),
+            "180-degree rotation flips asymmetric sortIcon pixels (0deg top=$top0 bot=$bot0; 180deg top=$top180 bot=$bot180)")
+
+        val greenBefore = fraction(reused.position.x, reused.position.y, reused.w, reused.h) { it.g > 140 && it.r < 80 }
+        expect(greenBefore > 0.05f, "reused image starts tinted green (fraction $greenBefore)")
+
+        styled.value = false
+        frame()
+        expect(reused === firstReused, "changing color/angle reuses the same BoxedUIImage")
+        expect(reused.color == Color.WHITE && reused.angle == 0f, "null color and 0f angle reset to Color.WHITE and 0f")
+        val whiteAfter = fraction(reused.position.x, reused.position.y, reused.w, reused.h, lit)
+        expect(whiteAfter > 0.05f, "reset image renders untinted white pixels (fraction $whiteAfter)")
         screenshot("final")
     }
 }

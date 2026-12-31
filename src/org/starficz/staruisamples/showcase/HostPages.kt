@@ -49,7 +49,8 @@ object RefitButtonPatch {
     @After(target = MethodMatch(methodType = MethodType.CONSTRUCTOR))
     fun afterCreate(context: AfterContext) {
         val widget = context.self as? UIPanelAPI ?: return
-        widget.inject("mymod:refit-button") { Button("AI Config") { } }
+        // placement: Top (default), Bottom, Below(sibling / { host -> ... }), or Above(sibling / { host -> ... })
+        widget.inject("mymod:refit-button", placement = InjectPlacement.Top) { Button("AI Config") { } }
     }
 }
 // end snippet
@@ -64,7 +65,8 @@ private val hosts = Page("Hosts", "Screens and hooks",
 
     card("inject from a PatchLib hook", "host-inject",
         "For a vanilla panel no screen covers: call inject when vanilla builds it. One injection per key per panel; it " +
-            "comes back by itself when the panel clears its children.")
+            "comes back by itself when the panel clears its children. Use placement = InjectPlacement.Bottom, Below, " +
+            "or Above to control z-order relative to vanilla siblings.")
 
     card("An interaction dialog's side panel", "host-side-panel",
         "showStarUIPanel fills the dialog's visual panel, on black by default (vanilla draws nothing behind it).")

@@ -8,6 +8,8 @@ import com.fs.starfarer.api.campaign.PersonImportance
 import com.fs.starfarer.api.campaign.PlanetAPI
 import com.fs.starfarer.api.characters.MutableCharacterStatsAPI
 import com.fs.starfarer.api.characters.PersonAPI
+import com.fs.starfarer.api.characters.SkillEffectType
+import com.fs.starfarer.api.characters.SkillSpecAPI
 import com.fs.starfarer.api.combat.MutableStat
 import com.fs.starfarer.api.combat.StatBonus
 import com.fs.starfarer.api.fleet.FleetMemberAPI
@@ -16,15 +18,20 @@ import com.fs.starfarer.api.impl.campaign.intel.events.BaseEventIntel
 import com.fs.starfarer.api.ui.*
 import com.fs.starfarer.api.ui.TooltipMakerAPI.TooltipLocation
 import com.fs.starfarer.api.util.Misc
+import com.fs.starfarer.ui.impl.StandardTooltipV2
+import com.fs.starfarer.ui.impl.StandardTooltipV2Expandable
 import org.starficz.starui.BoundedSize
 import org.starficz.starui.layout.VanillaElementEngine
 import org.starficz.starui.modifier.Modifier
 import org.starficz.starui.runtime.Scope
 import org.starficz.starui.runtime.StarUIContext
+import org.starficz.starui.runtime.StarUIPanelPlugin
+import org.starficz.starui.runtime.nodeOf
 import org.starficz.starui.Size
 import org.starficz.starui.StarUIDsl
 import org.starficz.starui.UIState
 import org.starficz.starui.vanilla.*
+import org.starficz.starui.vanilla.ReflectionUtils.getMethodsMatching
 import org.starficz.starui.vanilla.ReflectionUtils.invoke
 import java.awt.Color
 
@@ -129,6 +136,11 @@ private class TooltipMakerPanelState(var onButtonClick: ((data: Any?) -> Unit)?)
  *
  * Buttons made with `addButton` call [onButtonClick] with their data; `onClick { }` from the vanilla toolkit works
  * on a returned [ButtonAPI] too. StarUI components cannot be called inside [content]: build those around the panel.
+ *
+ * Note on vanilla's `TooltipMakerAPI.addPara` overloads: for a literal coloured paragraph (especially live game text
+ * containing `%`), call `addPara(text, color, pad)` (colour before pad: does not call `String.format` and sets the
+ * paragraph's text colour). Calling `addPara(format, pad, hlColor, vararg highlights)` (pad before colour) always
+ * runs `String.format` even with zero highlights (crashing on unescaped `%`) and sets only the highlight colour.
  *
  * Example usage:
  *
@@ -616,26 +628,154 @@ private fun newSkillIcon(skillId: String, stats: MutableCharacterStatsAPI, thinB
     return icon
 }
 
+/** Which vanilla skill tooltip [SkillIcon] attaches on hover. */
+enum class SkillTooltip {
+    /** No built-in tooltip; attach your own with `Modifier.tooltip` or `Modifier.vanillaTooltip`. */
+    None,
+    /** Full character/commander skill tooltip, with border, left inset and `DescriptionSkillEffect` footnotes reflowed. */
+    Full,
+    /** Combat officer skill tooltip (piloted-ship and ship-fighter effects only). */
+    Officer,
+    /** Colony administrator skill tooltip (governed-outpost effects only). */
+    Admin
+}
+
+private const val SKILL_TOOLTIP_WIDTH = 764f
+private const val SKILL_TOOLTIP_DESC_SENTINEL_H = 1234f
+
+private val createSkillTooltipMethod: ReflectionUtils.ReflectedMethod? by lazy {
+    StandardTooltipV2::class.java.getMethodsMatching("createSkillTooltip", numOfParams = 8).singleOrNull()
+}
+
+/**
+ * Builds vanilla's `StandardTooltipV2.createSkillTooltip(...)` configured for floating display: single build per
+ * hover (`recreateEveryFrame = false`), visible border, and for [SkillTooltip.Full] the 10 px bordered-tooltip left
+ * inset plus reflow of vanilla's fixed-height `DescriptionSkillEffect` footnote overlay panels into normal flow.
+ */
+internal fun createVanillaSkillTooltip(
+    skillId: String,
+    stats: MutableCharacterStatsAPI,
+    mode: SkillTooltip
+): UIComponentAPI? {
+    val method = createSkillTooltipMethod ?: return null
+    val spec = Global.getSettings().getSkillSpec(skillId) ?: return null
+    val officerOnly = mode == SkillTooltip.Officer
+    val adminOnly = mode == SkillTooltip.Admin
+    val heightArg = if (mode == SkillTooltip.Full) SKILL_TOOLTIP_DESC_SENTINEL_H else 300f
+    val tip = method.invoke(null, spec, stats, SKILL_TOOLTIP_WIDTH, heightArg, officerOnly, adminOnly, 0, null)
+        as? StandardTooltipV2 ?: return null
+    if (tip is StandardTooltipV2Expandable) tip.setRecreateEveryFrame(false)
+    tip.setShowBorder(true)
+    tip.setBgAlpha(if (mode == SkillTooltip.Full) 1f else 0.85f)
+    if (mode == SkillTooltip.Full) {
+        val prev = tip.getBeforeShowing()
+        tip.setBeforeShowing(Runnable {
+            reflowSkillTooltipNotes(tip, spec)
+            prev?.run()
+        })
+    }
+    return tip
+}
+
+/**
+ * Strips vanilla's fixed-height `DescriptionSkillEffect` overlay panels (sized for the embedded Character screen),
+ * applies vanilla's 10 px bordered-tooltip left inset, accounts for multi-line overhang on the final effect row,
+ * appends footnotes in normal `TooltipMakerAPI` flow using non-formatting `addPara(text, color, pad)`, and updates
+ * the tooltip border size.
+ */
+private fun reflowSkillTooltipNotes(tip: StandardTooltipV2, spec: SkillSpecAPI) {
+    val panel = tip.invoke("getPanel") as? UIPanelAPI ?: return
+    val maker = tip as? TooltipMakerAPI ?: return
+
+    panel.children.firstOrNull()?.position?.setXAlignOffset(10f)
+
+    for (child in panel.children) {
+        if (child is UIPanelAPI && kotlin.math.abs(child.position.height - SKILL_TOOLTIP_DESC_SENTINEL_H) < 1f) {
+            panel.removeComponent(child)
+        }
+    }
+
+    val lastFlowChild = panel.children.lastOrNull()
+    var lastRowOverhang = 0f
+    if (lastFlowChild is UIPanelAPI) {
+        val maxSubH = lastFlowChild.children.maxOfOrNull { it.position.height } ?: 0f
+        if (maxSubH > lastFlowChild.position.height) {
+            lastRowOverhang = maxSubH - lastFlowChild.position.height
+        }
+    }
+
+    val descEffects = spec.effectsAPI.filter { it.type == SkillEffectType.DESCRIPTION }
+    if (descEffects.isNotEmpty()) {
+        maker.setParaFontDefault()
+        var first = true
+        for (eff in descEffects) {
+            val desc = eff.asDescriptionEffect ?: continue
+            val text = desc.string?.trim('\n', '\r') ?: continue
+            if (text.isEmpty()) continue
+            val pad = if (first) 10f + lastRowOverhang else 6f
+            first = false
+            val color = desc.textColor ?: Misc.getGrayColor()
+            val lbl = maker.addPara(text, color, pad)
+            val hl = desc.highlights
+            val hlColors = desc.highlightColors
+            if (hl != null && hl.isNotEmpty()) {
+                lbl.setHighlight(*hl)
+                if (hlColors != null && hlColors.isNotEmpty()) lbl.setHighlightColors(*hlColors)
+            }
+        }
+        lastRowOverhang = 0f
+    }
+
+    val finalH = maker.heightSoFar + lastRowOverhang + 4f
+    panel.position.setSize(SKILL_TOOLTIP_WIDTH + 16f, finalH)
+    tip.updateSize()
+}
+
+/** Attaches [SkillTooltip] on [panel] unless the caller's modifier already applied a tooltip; cached across rebuilds. */
+private fun attachSkillIconTooltip(
+    panel: CustomPanelAPI,
+    skillId: String,
+    keyPart: Any,
+    statsProvider: () -> MutableCharacterStatsAPI,
+    tooltip: SkillTooltip,
+    tooltipLocation: TooltipLocation
+) {
+    if (tooltip == SkillTooltip.None) return
+    val plugin = StarUIPanelPlugin.getOrCreate(panel)
+    if (plugin.tooltipAppliedThisBuild) return
+    val key = listOf("skill", skillId, keyPart, tooltip)
+    val record = nodeOf(panel)?.tooltipRecord
+    val cached = if (record != null && record.starUITooltip == null && record.vanillaKey == key && panel.hasTooltip()) {
+        record.activeTooltipRef?.get()
+    } else null
+    val tip = cached ?: createVanillaSkillTooltip(skillId, statsProvider(), tooltip) ?: return
+    panel.applyVanillaTooltip(tip, tooltipLocation, margin = null, bgAlpha = null, key = key)
+    plugin.noteTooltipApplied()
+}
+
 /** A person whose only skill is [skillId] at [level], for an icon that shows a level rather than someone's. */
 private fun skillLevelHolder(skillId: String, level: Float): MutableCharacterStatsAPI =
-    Global.getFactory().createPerson().stats.apply { setSkillLevel(skillId, level) }
+    Global.getSettings().createPerson().stats.apply { setSkillLevel(skillId, level) }
 
 /**
  * A component that shows vanilla's framed skill icon, as on the character screen and in vanilla's skill panels: the
  * skill's art in its aptitude's cut-corner frame, with the elite frame for an elite skill and the art dimmed for one
  * not learned. For a compact strip of skills; [SkillPanel] shows a person's whole panel, with names.
  *
- * This overload shows a level you give: [learned] and [elite]. The other one shows a person's own level, live.
+ * This overload shows a level you give: [learned] and [elite]. The other one shows a person's own level, live. Both
+ * overloads work on the title screen as well as in a campaign.
  *
- * It has vanilla's look and no tooltip of its own (vanilla's skill tooltip is not in the API): add one with
- * [Modifier.tooltip][org.starficz.starui.modifier.tooltip]. It is made again when its size or its arguments change.
+ * By default it has no tooltip ([SkillTooltip.None]). Pass [tooltip] (`SkillTooltip.Full`, `Officer` or `Admin`) to
+ * attach vanilla's real skill tooltip (including custom descriptions, scope lines, Codex F2 link and reflowed
+ * footnotes), or attach your own with [Modifier.tooltip][org.starficz.starui.modifier.tooltip] (a caller modifier
+ * always takes precedence). It is made again when its size or its arguments change.
  *
  * Example usage:
  *
  * ```kotlin
  * Row(spacing = 4f) {
  *     for (id in listOf("helmsmanship", "target_analysis")) {
- *         SkillIcon(id, elite = id == "helmsmanship", modifier = Modifier.tooltip(Global.getSettings().getSkillSpec(id).name))
+ *         SkillIcon(id, elite = id == "helmsmanship", tooltip = SkillTooltip.Officer)
  *     }
  * }
  * ```
@@ -647,6 +787,8 @@ private fun skillLevelHolder(skillId: String, level: Float): MutableCharacterSta
  * @param learned whether the skill is shown as learned; not learned dims its art and thins its frame
  * @param elite whether the skill is shown as elite
  * @param thinBorder whether to draw vanilla's thin frame (one line, no glow), for small icons
+ * @param tooltip which vanilla skill tooltip to attach on hover, or [SkillTooltip.None] for none
+ * @param tooltipLocation where the built-in skill tooltip shows, relative to the icon
  * @return the panel holding the vanilla icon
  */
 fun UIPanelAPI.SkillIcon(
@@ -655,23 +797,30 @@ fun UIPanelAPI.SkillIcon(
     modifier: Modifier = Modifier,
     learned: Boolean = true,
     elite: Boolean = false,
-    thinBorder: Boolean = false
+    thinBorder: Boolean = false,
+    tooltip: SkillTooltip = SkillTooltip.None,
+    tooltipLocation: TooltipLocation = TooltipLocation.ABOVE
 ): CustomPanelAPI {
     val level = if (!learned) 0f else if (elite) 2f else 1f
-    return VanillaSizedComponent("SkillIcon", size, modifier, inputs = listOf(skillId, level, thinBorder)) { w, h ->
+    val panel = VanillaSizedComponent("SkillIcon", size, modifier, inputs = listOf(skillId, level, thinBorder)) { w, h ->
         newSkillIcon(skillId, skillLevelHolder(skillId, level), thinBorder, w, h)
     }
+    attachSkillIconTooltip(panel, skillId, level, { skillLevelHolder(skillId, level) }, tooltip, tooltipLocation)
+    return panel
 }
 
 /**
  * A component that shows vanilla's framed skill icon at [person]'s level of [skillId], read every frame: dimmed
- * until they learn it, the elite frame once they make it elite. See the other overload for the look.
+ * until they learn it, the elite frame once they make it elite. See the other overload for the look and [tooltip]
+ * modes (a built-in tooltip reads [person]'s live stats on each hover).
  *
  * @param skillId the skill's id
  * @param person the person whose level is shown
  * @param size the size of the icon: exact or fill, 40 x 40 by default
  * @param modifier the [Modifier] to be applied to this icon
  * @param thinBorder whether to draw vanilla's thin frame (one line, no glow), for small icons
+ * @param tooltip which vanilla skill tooltip to attach on hover, or [SkillTooltip.None] for none
+ * @param tooltipLocation where the built-in skill tooltip shows, relative to the icon
  * @return the panel holding the vanilla icon
  */
 fun UIPanelAPI.SkillIcon(
@@ -679,9 +828,15 @@ fun UIPanelAPI.SkillIcon(
     person: PersonAPI,
     size: BoundedSize = Size.exact(40f, 40f),
     modifier: Modifier = Modifier,
-    thinBorder: Boolean = false
-): CustomPanelAPI = VanillaSizedComponent("SkillIcon", size, modifier, inputs = listOf(skillId, person, thinBorder)) { w, h ->
-    newSkillIcon(skillId, person.stats, thinBorder, w, h)
+    thinBorder: Boolean = false,
+    tooltip: SkillTooltip = SkillTooltip.None,
+    tooltipLocation: TooltipLocation = TooltipLocation.ABOVE
+): CustomPanelAPI {
+    val panel = VanillaSizedComponent("SkillIcon", size, modifier, inputs = listOf(skillId, person, thinBorder)) { w, h ->
+        newSkillIcon(skillId, person.stats, thinBorder, w, h)
+    }
+    attachSkillIconTooltip(panel, skillId, person, { person.stats }, tooltip, tooltipLocation)
+    return panel
 }
 
 // ---------------------------------------------------------------------------------------------------------------

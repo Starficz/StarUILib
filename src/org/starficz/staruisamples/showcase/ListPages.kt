@@ -29,13 +29,23 @@ private val selected = UIState<Int?>(null)
 // snippet: table-sort
 private val sort = UIState<TableSort?>(TableSort(column = 1, descending = true))
 // end snippet
+// snippet: table-bounded
+private class RosterShip(val id: Int, val name: String, val hull: String, val dp: Int, val cr: Int) {
+    val pinned = UIState(false)
+}
+private val rosterHulls = listOf("Onslaught", "Eagle", "Hammerhead", "Wolf", "Aurora", "Tempest", "Medusa", "Paragon")
+private val boundedRoster = (1..240).map { i ->
+    RosterShip(i, "ISS Vessel #$i", rosterHulls[i % rosterHulls.size], 5 + (i * 7) % 56, 30 + (i * 11) % 71)
+}
+private val boundedSelected = UIState<Int?>(null)
+// end snippet
 
 private val lazyLists = Page("Lists and tables", "Lazy lists",
     "For hundreds or thousands of rows: only the rows near the view exist. Every row is the same height (width).", FILE) {
 
     card("Ten thousand rows", "lazy-column", wide = true,
         note = "Each row's count is its own state. Scroll down, then remove rows above: the view stays on the same rows " +
-            "(the key ties a row to its item).") {
+            "(the key ties a row to its item). fitWholeRows snaps the viewport down to whole rows with no partial row clipped.") {
         // snippet: lazy-column
         Row(spacing = 6f, verticalAlignment = Alignment.CenterVertically) {
             Button("Remove the first 5") { contacts.value = contacts.value.drop(5) }
@@ -43,7 +53,7 @@ private val lazyLists = Page("Lists and tables", "Lazy lists",
             Text("${contacts.value.size} rows", color = VanillaColors.gray)
         }
         LazyColumn(contacts.value, Size.fillMaxWidth(height = 160f), Modifier.background(INSET).padding(horizontal = 4f),
-            itemHeight = 24f, key = { it.id }) { contact ->
+            itemHeight = 24f, key = { it.id }, fitWholeRows = true) { contact ->
             Row(Size.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, spacing = 6f) {
                 Text("Contact ${contact.id}")
                 FlexSpacer()
@@ -64,8 +74,8 @@ private val lazyLists = Page("Lists and tables", "Lazy lists",
 }
 
 private val tables = Page("Lists and tables", "Tables",
-    "Vanilla's table: a header, rows that glow under the mouse, its frame and scrollbar. Columns are text, styled " +
-        "text or StarUI components.", FILE) {
+    "Vanilla-styled tables: sortable headers, glow-on-hover rows, plain/styled/custom cells, and automatic " +
+        "LazyColumn virtualization with a pinned header when given a bounded height.", FILE) {
 
     card("Three kinds of cells", "table-data", wide = true,
         note = "A string; cell(...) with a colour or highlights; custom { } with any components, reactive as any builder.") {
@@ -110,6 +120,39 @@ private val tables = Page("Lists and tables", "Tables",
             column("", width = 24f) { ship -> if (ship.id == selected.value) cell(">", color = VanillaColors.highlight) else cell("") }
             column("Ship") { it.name }
             column("Hull", width = 110f) { it.hull }
+        }
+        // end snippet
+    }
+
+    card("Bounded, virtualized and pinned header", "table-bounded", wide = true,
+        note = "Give Table a bounded height (exact or fill) to pin its sortable header over a virtualized LazyColumn. " +
+            "fitWholeRows snaps the body to whole rows; rowModifier tints the selected row, and per-row UIState toggles rebuild only that row without losing scroll.") {
+        // snippet: table-bounded
+        Table(
+            items = boundedRoster,
+            size = Size.fillMaxWidth(height = 180f),
+            rowKey = { it.id },
+            itemHeight = 28f,
+            fitWholeRows = true,
+            onRowClick = { ship -> boundedSelected.value = ship.id },
+            rowModifier = { ship ->
+                if (boundedSelected.value == ship.id) Modifier.background(VanillaColors.dark) else Modifier
+            }
+        ) {
+            column("Ship") { it.name }.sortBy { it.name }
+            column("Hull", width = 110f) { it.hull }.sortBy { it.hull }
+            column("DP", width = 60f, align = TextAlign.Right) { ship -> cell("${ship.dp}", color = VanillaColors.highlight) }
+                .sortBy(descendingFirst = true) { it.dp }
+            column("CR", width = 60f, align = TextAlign.Right) { ship ->
+                cell("${ship.cr}%", color = if (ship.cr < 50) VanillaColors.negative else VanillaColors.positive)
+            }.sortBy(descendingFirst = true) { it.cr }
+            column("", width = 76f) { ship ->
+                custom {
+                    Button(if (ship.pinned.value) "Pinned" else "Pin", modifier = Modifier.align(Alignment.Center)) {
+                        ship.pinned.value = !ship.pinned.value
+                    }
+                }
+            }
         }
         // end snippet
     }

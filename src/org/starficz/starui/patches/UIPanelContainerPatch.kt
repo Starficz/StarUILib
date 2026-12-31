@@ -8,7 +8,6 @@ import org.starficz.starui.runtime.NodeStore
 import org.starficz.starui.runtime.Scope
 import org.starficz.starui.runtime.StarUIPanelPlugin
 import org.starficz.starui.vanilla.BoxedUIElement
-import org.starficz.starui.vanilla.getChildrenNonCopy
 import patchlib.api.context.AfterContext
 import patchlib.api.context.BeforeContext
 import patchlib.api.match.ClassMatch
@@ -18,6 +17,7 @@ import patchlib.api.match.StaticType
 import patchlib.api.patch.After
 import patchlib.api.patch.Before
 import patchlib.api.patch.Patch
+import patchlib.api.query.MethodQuery
 
 /**
  * Automatically unwraps any [BoxedUIElement] (images, ship previews) passed into vanilla [UIPanelAPI] container methods
@@ -30,7 +30,7 @@ import patchlib.api.patch.Patch
  * `clearChildren` empties the list without going through `remove`. All three are readable but not API names
  * (inferred): re-check them after a game update. The handlers only set flags on panels that carry a StarUI plugin.
  */
-// 0.98a-RC8 Windows: matches com.fs.starfarer.ui.interfacenew (UIPanel)
+// 0.98.5a-RC10 Windows: matches com.fs.starfarer.ui.interfacenew (UIPanel)
 @Patch(
     target = ClassMatch(
         subtype = UIPanelAPI::class,
@@ -42,6 +42,7 @@ import patchlib.api.patch.Patch
     )
 )
 internal object UIPanelContainerPatch {
+    private val GET_CHILDREN_NON_COPY = MethodQuery.create().methodName("getChildrenNonCopy").parameterCount(0).build()
 
     @JvmStatic
     @Before(
@@ -77,10 +78,11 @@ internal object UIPanelContainerPatch {
         }
     }
 
-    // 0.98a-RC8 Windows: UIPanel.add(UIComponent) and its varargs overload; both only mark the layout as stale.
+    // 0.98.5a-RC10 Windows: UIPanel.add(UIComponent) and its varargs overload; both only mark the layout as stale.
     @JvmStatic
     @After(target = MethodMatch(methodName = "add", parameterCount = 1, methodType = MethodType.METHOD, staticType = StaticType.INSTANCE))
     fun onChildAdded(context: AfterContext) {
+        if (context.isSkipOriginal) return
         requestLayoutOf(context.self)
         // a label's StarUI node is held by its parent (labels have no store of their own): it moves with the label
         if (NodeStore.hasMovableNodes) {
@@ -101,21 +103,25 @@ internal object UIPanelContainerPatch {
     @JvmStatic
     @After(target = MethodMatch(methodName = "remove", parameterCount = 1, methodType = MethodType.METHOD, staticType = StaticType.INSTANCE))
     fun onChildRemoved(context: AfterContext) {
+        if (context.isSkipOriginal) return
         val panel = context.self as? UIPanelAPI ?: return
         val plugin = StarUIPanelPlugin.getAttached(panel) ?: return
         if (plugin.layoutEngine == null || plugin.swappingChild) return
         plugin.requestLayout()
     }
 
+    @Suppress("UNCHECKED_CAST")
     @JvmStatic
     @Before(target = MethodMatch(methodName = "clearChildren", parameterCount = 0, returnTypeName = "void", methodType = MethodType.METHOD, staticType = StaticType.INSTANCE))
     fun onChildrenCleared(context: BeforeContext) {
+        if (context.isSkipOriginal || !StarUIPanelPlugin.hasAnyPlugins) return
         requestLayoutOf(context.self)
         // clearChildren() is how panels throw their content away. StarUI children are disposed a little later, and
         // only if nothing has added them back by then (some code clears and re-adds the same components to reorder).
-        if (!StarUIPanelPlugin.hasAnyPlugins) return
         val panel = context.self as? UIPanelAPI ?: return
-        for (child in panel.getChildrenNonCopy()) {
+        val children = context.getMethod(GET_CHILDREN_NON_COPY).call<List<UIComponentAPI>>()
+        for (i in 0 until children.size) {
+            val child = children[i]
             val plugin = StarUIPanelPlugin.getAttached(child) ?: continue
             if (plugin.isDisposed) continue
             Scope.noteDetached(child)

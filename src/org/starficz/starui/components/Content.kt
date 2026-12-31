@@ -72,6 +72,28 @@ fun UIPanelAPI.Text(
     textAlign: TextAlign = StarUITheme.current.text.textAlign,
     highlightedText: Collection<Pair<String, Color>>? = null,
     overflow: TextOverflow = StarUITheme.current.text.overflow
+): LabelAPI = TextWithOverflowControl(
+    text = text,
+    size = size,
+    modifier = modifier,
+    font = font,
+    color = color,
+    textAlign = textAlign,
+    highlightedText = highlightedText,
+    overflow = overflow,
+    showOverflowTooltip = true
+)
+
+internal fun UIPanelAPI.TextWithOverflowControl(
+    text: String,
+    size: Size = StarUITheme.current.text.size,
+    modifier: Modifier = Modifier,
+    font: Font? = StarUITheme.current.text.font,
+    color: Color? = StarUITheme.current.text.color,
+    textAlign: TextAlign = StarUITheme.current.text.textAlign,
+    highlightedText: Collection<Pair<String, Color>>? = null,
+    overflow: TextOverflow = StarUITheme.current.text.overflow,
+    showOverflowTooltip: Boolean = true
 ): LabelAPI {
     checkDslTarget()
     // Font, colour and highlights are fixed when a native label is made, so a call that changes them gets a new
@@ -87,7 +109,7 @@ fun UIPanelAPI.Text(
     val initialMeasure = rawLabel.measure(text)
 
     if (overflow == TextOverflow.Ellipsis) {
-        ellipsisText(slot, rawLabel, text, initialMeasure, size, modifier, ::applyTextAlign)
+        ellipsisText(slot, rawLabel, text, initialMeasure, size, modifier, ::applyTextAlign, showOverflowTooltip)
         return rawLabel
     }
 
@@ -148,7 +170,7 @@ fun UIPanelAPI.Text(
  */
 private fun ellipsisText(
     slot: ChildSlot, rawLabel: LabelAPI, text: String, initialMeasure: Pair<Float, Float>, size: Size,
-    modifier: Modifier, applyTextAlign: () -> Unit
+    modifier: Modifier, applyTextAlign: () -> Unit, showOverflowTooltip: Boolean = true
 ) {
     var fullText = text
     var shownText: String? = null
@@ -159,9 +181,9 @@ private fun ellipsisText(
         if (onLabel != shownText) fullText = onLabel
         return fullText
     }
-    // The full text in a tooltip while the text is cut, unless a Modifier.tooltip of this build is on the label (known
-    // once finishLeaf applied the modifiers). A tooltip already on the label is taken as one a previous build of it
-    // added: the layout below replaces or removes it.
+    // The full text in a tooltip while the text is cut, unless suppressed (showOverflowTooltip == false) or a
+    // Modifier.tooltip of this build is on the label (known once finishLeaf applied the modifiers). A tooltip already
+    // on the label is taken as one a previous build of it added: the layout below replaces or removes it.
     var ownTooltipAllowed = false
     var tooltipShows: String? = null
 
@@ -196,8 +218,10 @@ private fun ellipsisText(
             }
         }
     )
-    ownTooltipAllowed = StarUIPanelPlugin.getAttached(rawLabel)?.tooltipAppliedThisBuild != true
+    val hasModifierTooltip = StarUIPanelPlugin.getAttached(rawLabel)?.tooltipAppliedThisBuild == true
+    ownTooltipAllowed = showOverflowTooltip && !hasModifierTooltip
     if (ownTooltipAllowed && rawLabel.hasTooltip()) tooltipShows = ""
+    else if (!showOverflowTooltip && !hasModifierTooltip && rawLabel.hasTooltip()) rawLabel.removeTooltip()
 }
 
 private const val ELLIPSIS = "..."
@@ -221,9 +245,10 @@ internal fun ellipsize(text: String, room: Float, width: (String) -> Float): Str
 }
 
 /**
- * A component that lays out and draws a sprite, by its path (`"graphics/icons/cargo/supplies.png"`). The sprite must
- * be loaded (listed in the mod's `settings.json` graphics, or loaded with `SettingsAPI.loadTexture`), or it draws
- * nothing.
+ * A component that lays out and draws a sprite, by its path (`"graphics/icons/cargo/supplies.png"`). For sprites
+ * registered by category and key in `settings.json` (such as `"ui"` / `"checkmark"` or `"sortIcon"`), resolve the path
+ * with `Global.getSettings().getSpriteName(category, id)`. The sprite must be loaded (listed in `settings.json`
+ * graphics, or loaded with `SettingsAPI.loadTexture`), or it draws nothing.
  *
  * Besides the usual sizes, [size] takes `ImageSize.native()`, the sprite's own size (scaled, and shrunk to a maximum
  * when given), and `ImageSize.aspectWrap()`, as large as the space allows while keeping the sprite's shape. When the
@@ -233,6 +258,7 @@ internal fun ellipsize(text: String, room: Float, width: (String) -> Float): Str
  *
  * ```kotlin
  * Image("graphics/icons/cargo/supplies.png", ImageSize.native(scale = 2f))
+ * Image(Global.getSettings().getSpriteName("ui", "sortIcon"), Size.exact(14f, 14f), color = VanillaColors.bright, angle = 180f)
  * ```
  *
  * @param spritePath the path of the sprite to draw
@@ -240,7 +266,8 @@ internal fun ellipsize(text: String, room: Float, width: (String) -> Float): Str
  * @param modifier the [Modifier] to be applied to this image
  * @param contentScale the scale used to determine how the sprite fills the bounds when they are a different shape
  *   from the sprite
- * @param withOutline whether to draw a 1 pixel black outline around the sprite's shape
+ * @param withOutline whether to draw a 1 pixel black outline around the sprite's shape (note: vanilla draws the
+ *   outline at full panel alpha regardless of [color]'s alpha)
  * @param textureClamp whether to clamp the sprite's texture at its edges while drawing, so a scaled sprite shows no
  *   pixels from its opposite edge
  * @param forceNoRounding whether to draw the sprite at its exact position. By default vanilla rounds the position of
@@ -248,7 +275,11 @@ internal fun ellipsize(text: String, room: Float, width: (String) -> Float): Str
  * @param renderSchematic whether to draw vanilla's schematic effect over the sprite: a yellow grid and a soft yellow
  *   glow, shown only where the sprite is opaque
  * @param showBorder whether to draw a 1 pixel border in [borderColor] around the [Image]'s bounds
- * @param borderColor the colour of the border. `null` keeps vanilla's default
+ * @param borderColor the colour of the border. `null` keeps vanilla's `widgetBorderColorDark`
+ * @param color RGBA tint multiplied with the sprite's pixels (alpha included). `null` draws the sprite untinted
+ *   ([Color.WHITE]). Mutated in place on reuse without recreating the native image
+ * @param angle counter-clockwise rotation of the sprite around its centre, in degrees (matching `SpriteAPI.setAngle`).
+ *   Rotates visually without changing the component's layout bounding box. Mutated in place on reuse
  * @return the vanilla image
  * @see ContentScale
  */
@@ -262,7 +293,9 @@ fun UIPanelAPI.Image(
     forceNoRounding: Boolean = StarUITheme.current.image.forceNoRounding,
     renderSchematic: Boolean = StarUITheme.current.image.renderSchematic,
     showBorder: Boolean = StarUITheme.current.image.showBorder,
-    borderColor: Color? = StarUITheme.current.image.borderColor
+    borderColor: Color? = StarUITheme.current.image.borderColor,
+    color: Color? = StarUITheme.current.image.color,
+    angle: Float = 0f
 ): BoxedUIImage {
     checkDslTarget()
     val slot = childSlot("Image", spritePath)
@@ -278,7 +311,9 @@ fun UIPanelAPI.Image(
     rawImage.forceNoRounding = forceNoRounding
     rawImage.setRenderSchematic(renderSchematic)
     rawImage.setShowBorder(showBorder)
-    borderColor?.let { rawImage.borderColor = it }
+    rawImage.borderColor = borderColor ?: Global.getSettings().getColor("widgetBorderColorDark") ?: VanillaColors.dark
+    rawImage.color = color ?: Color.WHITE
+    rawImage.angle = angle
 
     fun applyScaleMode() {
         when (contentScale) {
@@ -335,6 +370,24 @@ fun UIPanelAPI.Image(
     if (size is AspectWrapImage) node.aspectRatio = { if (origH > 0f) origW / origH else 1f }
     return rawImage
 }
+
+@Deprecated(message = "Binary compatibility", level = DeprecationLevel.HIDDEN)
+fun UIPanelAPI.Image(
+    spritePath: String,
+    size: ImageSize = StarUITheme.current.image.size,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = StarUITheme.current.image.contentScale,
+    withOutline: Boolean = StarUITheme.current.image.withOutline,
+    textureClamp: Boolean = StarUITheme.current.image.textureClamp,
+    forceNoRounding: Boolean = StarUITheme.current.image.forceNoRounding,
+    renderSchematic: Boolean = StarUITheme.current.image.renderSchematic,
+    showBorder: Boolean = StarUITheme.current.image.showBorder,
+    borderColor: Color? = StarUITheme.current.image.borderColor
+): BoxedUIImage = Image(
+    spritePath, size, modifier, contentScale, withOutline, textureClamp,
+    forceNoRounding, renderSchematic, showBorder, borderColor,
+    StarUITheme.current.image.color, 0f
+)
 
 /**
  * A component that draws a ship or a fighter wing: vanilla's ship display, showing [fleetMember] or [variant]. Its

@@ -9,16 +9,18 @@ import com.fs.starfarer.api.ui.UIComponentAPI
  *
  * ```kotlin
  * Anchor.inside.topLeft.ofParent(10f, 10f)          // 10 in from the parent's top left corner
+ * Anchor.inside.topLeft.ofSibling(btn)              // overlaid in place on a sibling's top left corner
  * Anchor.below.sibling(title).matchingLeftEdge(5f)  // under `title`, 5 below it, left edges lined up
  * Anchor.rightOf.previousComponent.matchingTopEdge(5f)
  * Anchor.my.bottomRight.toTopLeft.ofParent()        // my bottom right corner on the parent's top left
  * ```
  *
- * Each sentence ends in an [AnchorData], the anchor itself. It starts at one of five words:
- * - [inside]: a corner, an edge's middle or the centre of the reference, with the spacing measured inward;
- * - [above] and [below]: next to the reference vertically, with the spacing as the gap between them;
- * - [leftOf] and [rightOf]: next to the reference horizontally, with the spacing as the gap between them;
- * - [my]: any point of the component on any point of the reference, with a raw offset.
+ * Each sentence ends in an [AnchorData], the anchor itself. It starts at one of five words, with two reference rules:
+ * - [above], [below], [leftOf] and [rightOf]: next to the reference with the spacing as the gap; the reference goes in
+ *   the middle (`.parent`, `.sibling(ref)`, `.previousComponent`), followed by `.matching*(spacing)`;
+ * - [inside] (a corner, an edge's middle or the centre, spacing measured inward) and [my] (any point of this component
+ *   on any point of the reference, raw offset): the reference goes at the end (`.ofParent(...)`, `.ofSibling(ref, ...)`,
+ *   or `.ofPreviousComponent(...)`).
  *
  * The anchor is vanilla's own `relativeTo`, applied again each time the parent is laid out: the component follows
  * its parent, and a sibling it is anchored to when the parent lays out again. A sibling that moves by itself,

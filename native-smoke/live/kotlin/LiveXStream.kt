@@ -11,8 +11,11 @@ import com.fs.starfarer.api.ui.CustomPanelAPI
 import com.fs.starfarer.api.ui.UIPanelAPI
 import org.lwjgl.input.Keyboard
 import org.starficz.starui.Size
+import org.starficz.starui.StarUIBuilder
 import org.starficz.starui.StarUIManager
+import org.starficz.starui.StarUIPlugin
 import org.starficz.starui.UIState
+import org.starficz.starui.components.Box
 import org.starficz.starui.components.Button
 import org.starficz.starui.components.Column
 import org.starficz.starui.components.Table
@@ -34,11 +37,15 @@ import patchlib.api.query.ClassQuery
 object LiveXStream {
     private var eventCtor: org.starficz.starui.vanilla.ReflectionUtils.ReflectedConstructor? = null
 
-    /** Resolves the real engine InputEvent constructor during onApplicationLoad (while PatchLib.scan is live). */
+    /** Resolves the real engine InputEvent constructor and registers a campaign screen plugin during onApplicationLoad. */
     @JvmStatic
     fun initAtApplicationLoad() {
+        // Register a minimal campaign screen plugin so xstream_leak works standalone with Showcase devMode-gated.
+        StarUIManager.registerPlugin(object : StarUIPlugin {
+            override val addPanelToCampaignUI: StarUIBuilder = { Box(Size.fillMaxSize()) {} }
+        })
         val query = ClassQuery.create().subtype(InputEventAPI::class.java).build()
-        val candidates = PatchLib.scan(query).map { it.type }.filter { !it.isInterface }
+        val candidates = PatchLib.scan(query, false, true).map { it.type }.filter { !it.isInterface }
         eventCtor = candidates.firstNotNullOfOrNull { cls ->
             cls.getConstructorsMatching(
                 parameterTypes = arrayOf(
@@ -132,7 +139,7 @@ object LiveXStream {
         return listOf(host, inner)
     }
 
-    /** Returns the injected StarUI screen panel on [core] (hosting Showcase.Plugin), or null. */
+    /** Returns the injected StarUI screen panel on [core], or null. */
     @JvmStatic
     fun coreScreenPanel(core: UIPanelAPI?): CustomPanelAPI? = core?.injection(StarUIManager.SCREEN_KEY)
 

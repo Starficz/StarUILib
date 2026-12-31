@@ -2,18 +2,20 @@ package org.starficz.starui.patches
 
 import com.fs.starfarer.api.input.InputEventAPI
 import com.fs.starfarer.api.ui.CustomPanelAPI
-import com.fs.starfarer.api.ui.UIComponentAPI
 import org.starficz.starui.AxisOverflow
 import org.starficz.starui.runtime.ClipStack
 import org.starficz.starui.runtime.StarUIPanelPlugin
 import patchlib.api.context.AfterContext
 import patchlib.api.context.BeforeContext
+import patchlib.api.context.ExceptContext
+import patchlib.api.context.HookContext
 import patchlib.api.match.ClassMatch
 import patchlib.api.match.MethodMatch
 import patchlib.api.match.MethodType
 import patchlib.api.match.StaticType
 import patchlib.api.patch.After
 import patchlib.api.patch.Before
+import patchlib.api.patch.Except
 import patchlib.api.patch.Patch
 import patchlib.api.query.MethodQuery
 
@@ -23,20 +25,13 @@ import patchlib.api.query.MethodQuery
  * what vanilla's scroll panel does for its content (so scrolling containers need nothing here). Nested clips
  * intersect by themselves: an event the outer one moved is outside the inner one too.
  *
- * `processInput` with one parameter is matched as the lifecycle patch matches it (readable engine name, inferred).
- * The events' `setX(int)` / `setY(int)` are readable engine methods (InputEventAPI has getters only), found with
- * PatchLib's reflection. Handlers leave at once until a clipping container exists, and act only on StarUI panels
- * whose overflow clips without scrolling.
+ * `processInputImpl` with one parameter is matched on [CustomPanelAPI] implementations (readable engine name,
+ * inferred). The events' `setX(int)` / `setY(int)` are readable engine methods (InputEventAPI has getters only),
+ * found with PatchLib's reflection. Handlers leave at once until a clipping container exists, and act only on StarUI
+ * panels whose overflow clips without scrolling.
  */
-// 0.98.5a-RC4 Windows: processInput is declared on com.fs.starfarer.ui.R; events are com.fs.starfarer.util.oOOO.C
-@Patch(
-    target = ClassMatch(
-        subtype = UIComponentAPI::class,
-        methodMatches = [
-            MethodMatch(methodName = "processInput", parameterCount = 1, returnTypeName = "void", methodType = MethodType.METHOD, staticType = StaticType.INSTANCE)
-        ]
-    )
-)
+// 0.98.5a-RC10 Windows: matches com.fs.starfarer.ui.newui.void#processInputImpl(new); events are com.fs.starfarer.util.<obf>.C
+@Patch(target = ClassMatch(subtype = CustomPanelAPI::class))
 internal object ClipInputPatch {
     private const val MOVED = "staruilib.clipMovedEvents"
     private const val OFF_SCREEN = Int.MAX_VALUE
@@ -44,9 +39,9 @@ internal object ClipInputPatch {
     private val SET_Y = MethodQuery.create().methodName("setY").parameterTypes(Int::class.javaPrimitiveType).build()
 
     @JvmStatic
-    @Before(target = MethodMatch(methodName = "processInput", parameterCount = 1, returnTypeName = "void", methodType = MethodType.METHOD, staticType = StaticType.INSTANCE))
+    @Before(target = MethodMatch(methodName = "processInputImpl", parameterCount = 1, returnTypeName = "void", methodType = MethodType.METHOD, staticType = StaticType.INSTANCE))
     fun hideClippedInput(context: BeforeContext) {
-        if (!ClipStack.anyClipContainers) return
+        if (context.isSkipOriginal || !ClipStack.anyClipContainers) return
         val self = context.self as? CustomPanelAPI ?: return
         val plugin = self.plugin as? StarUIPanelPlugin ?: return
         val overflow = plugin.overflow
@@ -64,6 +59,7 @@ internal object ClipInputPatch {
             if (x == OFF_SCREEN) continue
             val outside = (clipsX && (x < p.x || x > p.x + p.width)) || (clipsY && (y < p.y || y > p.y + p.height))
             if (!outside) continue
+            if (!context.hasMethod(SET_X, event) || !context.hasMethod(SET_Y, event)) continue
             if (moved == null) moved = ArrayList()
             moved.add(event); moved.add(x); moved.add(y)
             context.getMethod(SET_X, event).call<Any?>(OFF_SCREEN)
@@ -73,10 +69,17 @@ internal object ClipInputPatch {
     }
 
     @JvmStatic
-    @After(target = MethodMatch(methodName = "processInput", parameterCount = 1, returnTypeName = "void", methodType = MethodType.METHOD, staticType = StaticType.INSTANCE))
-    fun restoreClippedInput(context: AfterContext) {
+    @After(target = MethodMatch(methodName = "processInputImpl", parameterCount = 1, returnTypeName = "void", methodType = MethodType.METHOD, staticType = StaticType.INSTANCE))
+    fun restoreClippedInput(context: AfterContext) = restoreMoved(context)
+
+    @JvmStatic
+    @Except(target = MethodMatch(methodName = "processInputImpl", parameterCount = 1, returnTypeName = "void", methodType = MethodType.METHOD, staticType = StaticType.INSTANCE))
+    fun restoreClippedInputOnExcept(context: ExceptContext) = restoreMoved(context)
+
+    private fun restoreMoved(context: HookContext) {
         if (!ClipStack.anyClipContainers) return
         val moved = context.getLocal<ArrayList<Any>>(MOVED) ?: return
+        context.setLocal(MOVED, null)
         var i = 0
         while (i < moved.size) {
             val event = moved[i] as InputEventAPI

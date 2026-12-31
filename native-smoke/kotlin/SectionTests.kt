@@ -5,9 +5,11 @@ import com.fs.starfarer.api.ui.CustomPanelAPI
 import com.fs.starfarer.api.ui.LabelAPI
 import org.starficz.starui.*
 import org.starficz.starui.components.Column
+import org.starficz.starui.components.FlexSpacer
 import org.starficz.starui.components.Section
 import org.starficz.starui.components.SectionHeading
 import org.starficz.starui.components.Spacer
+import org.starficz.starui.components.Text
 import org.starficz.starui.modifier.anchor
 import org.starficz.starui.modifier.background
 import org.starficz.starui.modifier.Modifier
@@ -58,6 +60,59 @@ fun registerSectionTests() {
         near(content.relTop(section), 1f + heading.h + 8f, "the content starts below it, after the top padding")
         near(content.relLeft(section), 1f + 10f, "and the side padding in")
         near(section.h, 1f + heading.h + 8f + 40f + 8f + 1f, "the section wraps its border, heading, padding and content")
+        screenshot("final")
+    }
+
+    StarUITestSuite.group("section-exact-height-and-wrap") {
+        lateinit var fillSection: CustomPanelAPI
+        lateinit var fillBody: CustomPanelAPI
+        lateinit var footerSection: CustomPanelAPI
+        lateinit var footer: CustomPanelAPI
+        lateinit var wrapSection: CustomPanelAPI
+
+        val err = thrown {
+            fillSection = root.Section(
+                "Bounded",
+                size = Size.exact(300f, 200f),
+                modifier = sectionAt(40f, 40f),
+                contentPadding = PaddingValues.all(8f)
+            ) {
+                fillBody = Spacer(Size.fillMaxSize(), Modifier.background(VanillaColors.base))
+            }
+            footerSection = root.Section(
+                "Pinned footer",
+                size = Size.exact(300f, 200f),
+                modifier = sectionAt(360f, 40f),
+                contentPadding = PaddingValues.all(8f),
+                spacing = 4f
+            ) {
+                Text("Header line")
+                FlexSpacer()
+                footer = Spacer(Size.fillMaxWidth(height = 24f), Modifier.background(VanillaColors.highlight))
+            }
+            wrapSection = root.Section(
+                title = null,
+                size = Size.wrapContent(),
+                modifier = sectionAt(40f, 260f),
+                contentPadding = PaddingValues.all(6f)
+            ) {
+                Spacer(Size.exact(120f, 30f), Modifier.background(VanillaColors.base))
+            }
+            frame()
+        }
+        expect(err == null, "exact-height and headless wrap Sections lay out without exceptions (got $err)")
+        if (err != null) return@group
+
+        val fillHeading = fillSection.getChildrenCopy2().first() as LabelAPI
+        near(fillSection.w, 300f, "exact-height Section keeps its exact width")
+        near(fillSection.h, 200f, "exact-height Section keeps its exact height")
+        near(fillBody.w, 300f - 2f - 16f, "fillMaxSize child inside exact-height Section fills inner width")
+        near(fillBody.h, 200f - 2f - fillHeading.h - 16f, "fillMaxSize child fills remaining height below SectionHeading")
+
+        near(footer.relTop(footerSection) + footer.h, 200f - 1f - 8f, "FlexSpacer pins footer to bottom of exact-height Section")
+
+        near(wrapSection.w, 120f + 12f + 2f, "title=null wrapContent Section wraps child width + padding + border")
+        near(wrapSection.h, 30f + 12f + 2f, "title=null wrapContent Section wraps child height + padding + border")
         screenshot("final")
     }
 }

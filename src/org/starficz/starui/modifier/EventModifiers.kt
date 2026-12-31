@@ -2,6 +2,7 @@ package org.starficz.starui.modifier
 
 import com.fs.starfarer.api.input.InputEventAPI
 import org.starficz.starui.UIState
+import org.starficz.starui.runtime.ClickableConfig
 
 /**
  * Extends the area that takes mouse input by [all] pixels beyond the component, on every side, without changing its
@@ -25,8 +26,82 @@ fun Modifier.hitBoxPadding(
     it.applyToPlugin { setMouseCapturePad(leftPad = left, rightPad = right, topPad = top, bottomPad = bottom) }
 }
 
+// --- Input consumption ---
+
+/**
+ * Consumes unhandled input events on this component so lower-z siblings and ancestors behind it do not see them.
+ *
+ * Mouse events (`mouse = true`, the default) are consumed only when the pointer is inside this component's bounds
+ * (including [hitBoxPadding]): clicks, hover moves, and scroll wheel stop here without swallowing global keyboard
+ * shortcuts on uncovered panels or parent `onKeyDown` handlers. Use this on partial overlays, side drawers, and
+ * floating HUD panels; for a full-screen modal screen that dims and pauses the game, prefer
+ * [Layer][org.starficz.starui.window.Layer] or [showLayer][org.starficz.starui.window.showLayer].
+ *
+ * Keyboard events (`keyboard = true`) are consumed globally whenever they reach this component.
+ *
+ * @param mouse whether mouse events inside bounds are consumed (default `true`)
+ * @param keyboard whether keyboard events reaching this component are consumed (default `false`)
+ */
+fun Modifier.consumeInput(mouse: Boolean = true, keyboard: Boolean = false): Modifier = this.then {
+    it.applyToPlugin {
+        consumeMouseEvents = mouse
+        consumeKeyEvents = keyboard
+    }
+}
+
 // --- Events (Mouse) ---
 // Mouse handlers get the event; one that does not need it can ignore it: `onClick { clicks++ }`.
+
+/**
+ * Makes a custom container (`Row`, `Column`, `Box`) or leaf clickable with vanilla button interaction semantics:
+ * left mouse button only, fires on release inside bounds (dragging off cancels, preventing LMB-up from leaking into
+ * newly opened dialogs), gates on [enabled], consumes the press/release events by default, and plays vanilla UI
+ * audio.
+ *
+ * Composes cleanly with [hoverBackground] and [hoverBorder] in any order: setting `enabled = false` automatically
+ * suppresses hover highlights and hover audio regardless of modifier order.
+ *
+ * For native [ButtonAPI][com.fs.starfarer.api.ui.ButtonAPI] controls (`Button`, `AreaCheckbox`, `Checkbox`), use
+ * their `onClick` / `enabled` parameters instead (vanilla buttons already play audio and consume clicks).
+ *
+ * Example usage:
+ *
+ * ```kotlin
+ * Row(
+ *     Size.fillMaxWidth(height = 36f),
+ *     Modifier.background(VanillaColors.panel).hoverBackground().hoverBorder().clickable(enabled = canSelect) { select() }
+ * ) { ... }
+ * ```
+ *
+ * @param enabled whether clicks invoke [onClick] and hover audio/highlights play. When `false`, LMB clicks play
+ *   [disabledClickSound] instead
+ * @param clickSound UI sound id played when clicked while [enabled], or `null` for silence
+ * @param hoverSound UI sound id played on cursor enter while [enabled], or `null` for silence
+ * @param disabledClickSound UI sound id played when clicked while disabled, or `null` for silence
+ * @param consume whether matching LMB press/release events are consumed so elements behind do not receive them
+ * @param onClick called when a left click starting on this component is released over it while [enabled]
+ * @see hoverBackground
+ * @see hoverBorder
+ */
+fun Modifier.clickable(
+    enabled: Boolean = true,
+    clickSound: String? = "ui_button_pressed",
+    hoverSound: String? = "ui_button_mouseover",
+    disabledClickSound: String? = "ui_button_disabled_pressed",
+    consume: Boolean = true,
+    onClick: () -> Unit
+): Modifier = this.then {
+    it.applyToPlugin {
+        interactiveEnabled = enabled
+        clickableConfig = ClickableConfig(
+            onClick = onClick,
+            clickSound = clickSound,
+            hoverSound = hoverSound,
+            disabledClickSound = disabledClickSound,
+            consume = consume
+        )
+    }
+}
 
 /**
  * Configure the component to receive clicks: [action] will be called when a mouse button is pressed over the
@@ -37,7 +112,7 @@ fun Modifier.hitBoxPadding(
  * included.
  *
  * The event is not consumed: what is behind the component sees it too. Call `event.consume()` in [action], or
- * set `consumeEvents` with [plugin], to stop it.
+ * add [consumeInput] (or set `consumeMouseEvents` / `consumeEvents` with [plugin]), to stop it.
  *
  * @param action will be called when a mouse button is pressed over the component
  * @see onClickRelease
@@ -47,7 +122,7 @@ fun Modifier.onClick(action: (InputEventAPI) -> Unit) = this.then { it.applyToPl
  * [action] will be called when the mouse button is released over the component, after a press that started on it.
  *
  * The event is not consumed: what is behind the component sees it too. Call `event.consume()` in [action], or
- * set `consumeEvents` with [plugin], to stop it.
+ * add [consumeInput] (or set `consumeMouseEvents` / `consumeEvents` with [plugin]), to stop it.
  *
  * @param action will be called when the press on the component ends over it
  * @see onClick
@@ -86,15 +161,21 @@ fun Modifier.onHoverEnter(action: (InputEventAPI) -> Unit) = this.then { it.appl
 fun Modifier.onHoverExit(action: (InputEventAPI) -> Unit) = this.then { it.applyToPlugin { onHoverExit(action) } }
 /**
  * Keeps [hovered] true while the cursor is over the component and false once it leaves: the usual [onHoverEnter] /
- * [onHoverExit] pair. Read the state in a builder for a look that follows the hover; the component is reused when
- * that builder runs again, so it keeps its hover.
+ * [onHoverExit] pair. Read the state in a builder when hover must change structure or text; the component is reused
+ * when that builder runs again, so it keeps its hover.
+ *
+ * For pure visual hover feedback (hover fills or borders), prefer [hoverBackground] and [hoverBorder], which paint
+ * with zero scope rebuilds and smooth vanilla fade timing.
+ *
+ * Note: never declare `val hovered = UIState(false)` inside a `LazyColumn` or reactive row builder, because the
+ * rebuild triggered on hover re-executes the row and resets the local state to `false`.
  *
  * Example usage:
  *
  * ```kotlin
  * val hovered = UIState(false)
  * Box(Size.exact(200f, 40f), Modifier.hoverState(hovered).background(if (hovered.value) VanillaColors.dark else Color.BLACK)) {
- *     Text("Hover me", modifier = Modifier.align(Alignment.Center))
+ *     Text(if (hovered.value) "Hovered" else "Hover me", modifier = Modifier.align(Alignment.Center))
  * }
  * ```
  *
@@ -102,6 +183,8 @@ fun Modifier.onHoverExit(action: (InputEventAPI) -> Unit) = this.then { it.apply
  * leaves the state true: set it back yourself when that matters.
  *
  * @param hovered set to true when the cursor moves onto the component, to false when it leaves
+ * @see hoverBackground
+ * @see hoverBorder
  */
 fun Modifier.hoverState(hovered: UIState<Boolean>) = onHoverEnter { hovered.value = true }.onHoverExit { hovered.value = false }
 /**

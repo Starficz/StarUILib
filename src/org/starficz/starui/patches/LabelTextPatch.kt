@@ -1,7 +1,7 @@
 package org.starficz.starui.patches
 
+import com.fs.starfarer.api.ui.CustomPanelAPI
 import com.fs.starfarer.api.ui.LabelAPI
-import com.fs.starfarer.api.ui.SliderAPI
 import org.starficz.starui.runtime.StarUIPanelPlugin
 import patchlib.api.context.BeforeContext
 import patchlib.api.match.ClassMatch
@@ -47,12 +47,10 @@ internal object LabelTextPatch {
         )
     )
     fun onSetText(context: BeforeContext) {
-        if (!StarUIPanelPlugin.hasAnyPlugins || !context.isMostDerivedCall || ownWriteInProgress) return
+        if (!StarUIPanelPlugin.hasAnyPlugins || !context.isMostDerivedCall || context.isSkipOriginal || ownWriteInProgress) return
         val self = context.self as? LabelAPI ?: return
-        val parent = self.parent ?: return
-        // A slider rewrites its own value label every frame while it moves; the slider's size never depends on it.
-        if (parent is SliderAPI) return
-        val plugin = StarUIPanelPlugin.getAttached(parent) ?: return
+        val parent = self.parent as? CustomPanelAPI ?: return
+        val plugin = parent.plugin as? StarUIPanelPlugin ?: return
         if (self.text == context.getArg(0)) return
         plugin.requestLayout()
     }

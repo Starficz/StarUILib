@@ -214,19 +214,24 @@ internal fun PositionAPI.relativeToBase(
 // Panels
 // ---------------------------------------------------------------------------------------------------------------
 
-private val childrenNonCopyMethods = HashMap<Class<*>, ReflectionUtils.ReflectedMethod>()
+private val childrenNonCopyMethods = HashMap<Class<*>, ReflectionUtils.ReflectedMethod?>()
 
 /**
  * Returns the panel's live child list: vanilla's own, not a copy. Do not change it, and copy it before changing the
  * panel while going through it. For a snapshot, use [children].
  *
  * It runs often (layouts, input, injection checks), so the method is looked up once per class.
+ * Falls back to [UIPanelAPI.getChildrenCopy2] for custom panels that do not expose `getChildrenNonCopy`.
  */
 @Suppress("UNCHECKED_CAST")
 fun UIPanelAPI.getChildrenNonCopy(): List<UIComponentAPI> {
     val target: Any = if (this is BoxedUIElement) vanillaComponent else this
-    val method = childrenNonCopyMethods.getOrPut(target.javaClass) {
-        target.getMethodsMatching("getChildrenNonCopy", numOfParams = 0).single()
+    val cls = target.javaClass
+    val method = childrenNonCopyMethods[cls] ?: run {
+        if (childrenNonCopyMethods.containsKey(cls)) return getChildrenCopy2()
+        target.getMethodsMatching("getChildrenNonCopy", numOfParams = 0).singleOrNull().also {
+            childrenNonCopyMethods[cls] = it
+        } ?: return getChildrenCopy2()
     }
     return method.invoke(target) as List<UIComponentAPI>
 }

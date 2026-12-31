@@ -1,6 +1,7 @@
 // findAll / find (Find.kt), StarUITesting (Testing.kt) and the find request (DebugDump.find): what outside code sees
 // of StarUI's tree, and driving what it finds with real input.
 
+import com.fs.starfarer.api.Global
 import com.fs.starfarer.api.ui.ButtonAPI
 import org.starficz.starui.*
 import org.starficz.starui.components.*
@@ -94,5 +95,63 @@ fun registerFindTests() {
             StarUITesting.reset()
         }
         expect(StarUITesting.windowHost == null && !StarUITesting.instantAnimations, "reset puts both back")
+    }
+
+    StarUITestSuite.group("find-checkbox-and-labelled-value") {
+        val checked = UIState(false)
+        val unlabeled = UIState(false)
+        val areaChecked = UIState(false)
+        lateinit var bareCheckbox: ButtonAPI
+        lateinit var labelledBox: com.fs.starfarer.api.ui.CustomPanelAPI
+        root.Column(Size.wrapContent(), Modifier.anchor(Anchor.inside.topLeft.ofParent(20f, 40f)), spacing = 8f) {
+            Checkbox("Uncapped S-mods", bind = checked)
+            bareCheckbox = Checkbox(text = null, bind = unlabeled)
+            AreaCheckbox("Scope", bind = areaChecked, size = Size.exact(100f, 24f))
+            labelledBox = LabelledValue("Built-in (uncapped)", "3 / 2", Size.exact(148f, 42f))
+        }
+        val rawVanillaCb = Global.getSettings().createCheckbox("Vanilla option", ButtonAPI.UICheckboxSize.SMALL)
+        root.addComponent(rawVanillaCb).setSize(140f, 24f).inTL(20f, 220f)
+        frame()
+
+        val cb = root.find { it.text == "Uncapped S-mods" }
+        expect(cb != null && cb.kind == "Checkbox" && cb.isShown,
+            "Checkbox is found by its label with kind Checkbox ($cb)")
+        val layoutText = root.dumpLayout()
+        expect(layoutText.contains("Checkbox \"Uncapped S-mods\""),
+            "dumpLayout prints Checkbox label")
+
+        // Clicking the found Checkbox's visible centre toggles its bound state.
+        val c = cb!!
+        val vy = screenH - c.visibleCenterY
+        Input.sendList(root, Input.move(c.visibleCenterX, vy))
+        NativeSmokeSupport.advance(root, 2)
+        Input.sendList(root, Input.down(c.visibleCenterX, vy))
+        Input.sendList(root, Input.up(c.visibleCenterX, vy))
+        NativeSmokeSupport.advance(root, 2)
+        expect(checked.peek(), "clicking found Checkbox visible centre toggles bound state")
+
+        // Box-only Checkbox(text = null) reports text == null (never empty string).
+        val bareFound = root.find { it.component === bareCheckbox }
+        expect(bareFound != null && bareFound.text == null,
+            "unlabeled Checkbox keeps text == null (got ${bareFound?.text?.let { "'$it'" }})")
+
+        // AreaCheckbox does not double-match (only its inner Label carries the text).
+        val scopeMatches = root.findAll { it.text == "Scope" }
+        expect(scopeMatches.size == 1, "AreaCheckbox produces 1 match, not 2 (${scopeMatches.size})")
+
+        // Raw vanilla checkbox is also discoverable via getRendererCheckbox() shape fallback.
+        val vanillaCb = root.find { it.text == "Vanilla option" }
+        expect(vanillaCb != null && vanillaCb.component === rawVanillaCb && vanillaCb.isShown,
+            "raw vanilla checkbox is found by its label ($vanillaCb)")
+
+        // LabelledValue near the left edge: its 1000 px internal label has visible bounds clamped to the button box.
+        val lvLabel = root.find { it.text == "Built-in (uncapped)" }
+        expect(lvLabel != null && lvLabel.isShown, "LabelledValue label is found ($lvLabel)")
+        val boxLeft = labelledBox.position.x
+        val boxRight = boxLeft + labelledBox.w
+        expect(lvLabel!!.visibleLeft >= boxLeft - 0.5f && lvLabel.visibleRight <= boxRight + 0.5f,
+            "LabelledValue label visible bounds stay inside box [$boxLeft..$boxRight] (got [${lvLabel.visibleLeft}..${lvLabel.visibleRight}])")
+        near(lvLabel.visibleCenterX, boxLeft + labelledBox.w / 2f,
+            "LabelledValue label visibleCenterX is centred in the box, not skewed by 1000 px wings", tolerance = 1.0f)
     }
 }

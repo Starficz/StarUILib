@@ -36,7 +36,7 @@ public final class XStreamLeakChecks {
             UIPanelAPI corePanel = (UIPanelAPI) core;
 
             CustomPanelAPI coreScreenPanel = LiveXStream.coreScreenPanel(corePanel);
-            c.expect(coreScreenPanel != null, "live CoreUI has StarUILib injected screen panel (Showcase.Plugin)");
+            c.expect(coreScreenPanel != null, "live CoreUI has StarUILib injected screen panel");
             c.expect(coreScreenPanel != null && coreScreenPanel.getPlugin() != null, "live CoreUI screen panel has StarUIPanelPlugin before save");
 
             int corePluginsFed = coreScreenPanel == null ? 0 : LiveXStream.feedControlCharEvents(coreScreenPanel);

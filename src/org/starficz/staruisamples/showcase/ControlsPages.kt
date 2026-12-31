@@ -24,6 +24,10 @@ private val autoRepair = UIState(true)
 // snippet: radio
 private val doctrines = listOf("Aggressive", "Steady", "Cautious").map { it to UIState(it == "Steady") }
 // end snippet
+// snippet: area-enum
+private val selectedGoal = UIState("Engage")
+private val goalChoices = listOf("Engage", "Escort", "Harass", "Defend")
+// end snippet
 // snippet: filter
 private val hullSizes = listOf("Frigate", "Destroyer", "Cruiser", "Capital").map { it to UIState(true) }
 // end snippet
@@ -34,8 +38,16 @@ private val fleetName = UIState("")
 private val search = UIState("")
 private val systems = listOf("Askonia", "Corvus", "Galatia", "Hybrasil", "Magec", "Samarra", "Thule", "Valhalla")
 // end snippet
+// snippet: field-submit
+private val callsign = UIState("")
+private val lastSubmitted = UIState("none yet")
+// end snippet
 // snippet: slider-bind
 private val crew = UIState(250f)
+// end snippet
+// snippet: slider-format
+private val readiness = UIState(70f)
+private val readinessDrags = UIState(0)
 // end snippet
 // snippet: slider-percent
 private val burn = UIState(60f)
@@ -86,21 +98,23 @@ private val buttonsPage = Page("Controls", "Buttons",
     }
 
     card("A click and a key", "button-clicks",
-        "The handler changes a state; the Text that reads it follows. The shortcut presses the button from the keyboard.") {
+        "Shortcuts append [Key] by default, or underline the matching letter inline with shortcutPutLast = false; both survive rebuilds.") {
         // snippet: button-clicks
         Row(spacing = 10f, verticalAlignment = Alignment.CenterVertically) {
-            Button("Count", shortcut = Keyboard.KEY_C) { clicks.value++ }
+            Button("Count (${clicks.value})", shortcut = Keyboard.KEY_C) { clicks.value++ }
+            Button("Add", shortcut = Keyboard.KEY_A, shortcutPutLast = false) { clicks.value++ }
             Text("Clicked ${clicks.value} times")
         }
         // end snippet
     }
 
     card("Enabled, and a tooltip", "button-enabled",
-        "A disabled button greys out and takes no clicks; its tooltip still shows.") {
+        "Every interactive control takes enabled = ...; disabled buttons grey out while keeping their tooltip.") {
         // snippet: button-enabled
         Row(spacing = 10f, verticalAlignment = Alignment.CenterVertically) {
             Checkbox("Armed", bind = armed)
-            Button("Launch", modifier = Modifier.tooltip("Arm it first")) { }.isEnabled = armed.value
+            Button("Launch", modifier = Modifier.tooltip("Arm it first"), enabled = armed.value) { }
+            TextField(fleetName, Size.exact(140f, 24f), placeholder = "Callsign", enabled = armed.value)
         }
         // end snippet
     }
@@ -136,6 +150,18 @@ private val checkboxes = Page("Controls", "Checkboxes",
             AreaCheckbox("Own colours", baseColor = VanillaColors.positive,
                 darkColor = VanillaColors.positive.darker().darker(), brightColor = VanillaColors.positive.brighter())
         }
+        // end snippet
+    }
+
+    card("Single-value enum bank", "area-enum",
+        "Stateless AreaCheckbox(text, checked) { } binds a whole exclusive option bank to a single UIState<T>.") {
+        // snippet: area-enum
+        Row(spacing = 4f) {
+            for (goal in goalChoices) {
+                AreaCheckbox(goal, selectedGoal.value == goal, Size.exact(90f, 24f)) { selectedGoal.value = goal }
+            }
+        }
+        Text("Selected: ${selectedGoal.value}", color = VanillaColors.gray)
         // end snippet
     }
 }
@@ -191,15 +217,37 @@ private val fields = Page("Controls", "Text fields",
         }
         // end snippet
     }
+
+    card("Submit on Enter", "field-submit",
+        "onSubmit runs on Enter or Numpad Enter without vanilla's error buzz; default wrap height is 22 px.") {
+        // snippet: field-submit
+        TextField(callsign, placeholder = "Type a callsign and press Enter") { submitted ->
+            lastSubmitted.value = submitted.ifEmpty { "(empty)" }
+        }
+        Text("Submitted: ${lastSubmitted.value}", color = VanillaColors.gray)
+        // end snippet
+    }
 }
 
 private val sliders = Page("Controls", "Sliders and bars",
     "Vanilla's slider, bound to a UIState<Float>, and the same bar as a progress bar that shows a value.", FILE) {
 
-    card("A slider", "slider-bind", "valueRange and step; the state snaps to the step.") {
+    card("A slider", "slider-bind", "Defaults to vanilla Settings blue-cyan; valueRange and step snap the state.") {
         // snippet: slider-bind
         Slider(crew, Size.fillMaxWidth(height = 25f), valueRange = 0f..1000f, text = "Crew", step = 50f)
         Text("Crew: ${crew.value.toInt()}", color = VanillaColors.gray)
+        // end snippet
+    }
+
+    card("Live label and drag callback", "slider-format",
+        "labelFormat updates the bar in place; onValueChange fires on player drags only, not programmatic state writes.") {
+        // snippet: slider-format
+        Slider(readiness, Size.fillMaxWidth(height = 24f), valueRange = 0f..100f, step = 5f,
+            labelFormat = { "CR ${it.toInt()}%" }) { readinessDrags.value++ }
+        Row(spacing = 8f, verticalAlignment = Alignment.CenterVertically) {
+            Button("Reset to 70%") { readiness.value = 70f }
+            Text("Drag changes: ${readinessDrags.value}", color = VanillaColors.gray)
+        }
         // end snippet
     }
 

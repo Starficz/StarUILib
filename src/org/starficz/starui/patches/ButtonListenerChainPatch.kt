@@ -41,7 +41,7 @@ internal object ButtonListenerChainPatch {
         )
     )
     fun forwardToReplacedListener(context: BeforeContext) {
-        if (!context.isMostDerivedCall) return
+        if (!context.isMostDerivedCall || context.isSkipOriginal) return
         val self = context.self as? CustomPanelAPI ?: return
         val listener = self.plugin as? ButtonListener
             ?: (self.plugin as? StarUIPanelPlugin)?.delegate as? ButtonListener

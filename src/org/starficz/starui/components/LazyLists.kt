@@ -4,11 +4,14 @@ import com.fs.starfarer.api.ui.CustomPanelAPI
 import com.fs.starfarer.api.ui.UIComponentAPI
 import com.fs.starfarer.api.ui.UIPanelAPI
 import org.starficz.starui.*
-import org.starficz.starui.layout.commitChildLayout
 import org.starficz.starui.layout.LayoutEngine
+import org.starficz.starui.layout.ViewportLayoutEngine
+import org.starficz.starui.layout.commitChildLayout
 import org.starficz.starui.modifier.Modifier
 import org.starficz.starui.runtime.StarUIPanelPlugin
+import org.starficz.starui.runtime.nodeFor
 import org.starficz.starui.vanilla.getChildrenNonCopy
+import org.starficz.starui.vanilla.setSize
 import java.util.IdentityHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -24,6 +27,11 @@ import kotlin.math.floor
  * A row that leaves the view and its buffer is removed, with its native state (a text field's focus, an inner
  * scroll position): keep what must survive in a [UIState]. Rows in the buffer exist but do not advance; their
  * `onAdvance` handlers and vanilla animations pause until they show.
+ *
+ * Vanilla's vertical scrollbar overlays the right edge (`3 px` idle, expanding to `~10 px` on hover). For full-width
+ * rows with borders or right-aligned values (and any pinned header above the list), either wrap the list in
+ * `Theme(StarUITheme.current.copy(scroll = StarUITheme.current.scroll.copy(reserveScrollbarSpace = true)))` or apply
+ * `Modifier.padding(right = ScrollTheme.SCROLLBAR_GUTTER)` and match that inset on the header.
  *
  * Example usage:
  *
@@ -46,6 +54,9 @@ import kotlin.math.floor
  *   the key, a row keeps its components while it stays near the view, and adding or removing items above the view
  *   keeps the visible rows in place
  * @param spacing the gap between two neighbouring rows
+ * @param fitWholeRows when `true` and the height axis is bounded (`Axis.Exact` or `Axis.FillMax`), snaps the viewport
+ *   height down to the largest whole number of rows `n * itemHeight + (n - 1) * spacing` that fits within the
+ *   available height (`0f` if fewer than one row fits), so the scroll clip ends strictly on a whole row
  * @param itemContent the content displayed by a single item
  * @return the list's panel
  * @see LazyRow
@@ -58,15 +69,18 @@ fun <T> UIPanelAPI.LazyColumn(
     itemHeight: Float,
     key: ((T) -> Any)? = null,
     spacing: Float = 0f,
+    fitWholeRows: Boolean = false,
     itemContent: (@StarUIDsl CustomPanelAPI).(item: T) -> Unit
-): CustomPanelAPI = LazyList("LazyColumn", vertical = true, items, size, modifier, itemHeight, key, spacing, itemContent)
+): CustomPanelAPI = LazyList("LazyColumn", vertical = true, items, size, modifier, itemHeight, key, spacing, fitWholeRows, itemContent)
 
 /**
  * The horizontally scrolling list that only creates and lays out the items near the visible part: the visible
  * items, and a screen's worth to their left and right. Use it for strips of hundreds of items; a
  * `Row(overflow = Overflow.ScrollHorizontal)` makes every item.
  *
- * Every item is [itemWidth] wide and fills the list's height. Everything else works as in [LazyColumn].
+ * Every item is [itemWidth] wide and fills the list's height. Everything else works as in [LazyColumn]. Set
+ * `ScrollTheme(reserveScrollbarSpace = true)` (or `Modifier.padding(bottom = ScrollTheme.HORIZONTAL_SCROLLBAR_GUTTER)`)
+ * to keep items clear of the bottom horizontal scrollbar.
  *
  * @param items the data list
  * @param size the size of the [LazyRow]
@@ -91,7 +105,23 @@ fun <T> UIPanelAPI.LazyRow(
     key: ((T) -> Any)? = null,
     spacing: Float = 0f,
     itemContent: (@StarUIDsl CustomPanelAPI).(item: T) -> Unit
-): CustomPanelAPI = LazyList("LazyRow", vertical = false, items, size, modifier, itemWidth, key, spacing, itemContent)
+): CustomPanelAPI = LazyList("LazyRow", vertical = false, items, size, modifier, itemWidth, key, spacing, false, itemContent)
+
+/**
+ * Largest whole-row height `n * itemHeight + (n - 1) * spacing` that fits within [availableHeight], or `0f` when
+ * fewer than one row fits.
+ */
+internal fun snapToWholeRows(availableHeight: Float, itemHeight: Float, spacing: Float): Float {
+    if (!availableHeight.isFinite() || availableHeight == Float.MAX_VALUE) return availableHeight
+    if (availableHeight < itemHeight || itemHeight <= 0f) return 0f
+    val stride = itemHeight.toDouble() + spacing.toDouble()
+    if (stride <= 0.0) return itemHeight
+    val n = floor((availableHeight.toDouble() + spacing.toDouble()) / stride).toInt().coerceAtLeast(0)
+    val next = n + 1
+    val nextH = (next * itemHeight.toDouble() + (next - 1) * spacing.toDouble()).toFloat()
+    val count = if (nextH <= availableHeight) next else n
+    return if (count <= 0) 0f else (count * itemHeight.toDouble() + (count - 1) * spacing.toDouble()).toFloat()
+}
 
 private fun <T> UIPanelAPI.LazyList(
     kind: String,
@@ -102,20 +132,35 @@ private fun <T> UIPanelAPI.LazyList(
     itemSize: Float,
     keyOf: ((T) -> Any)?,
     spacing: Float,
+    fitWholeRows: Boolean,
     itemContent: CustomPanelAPI.(T) -> Unit
 ): CustomPanelAPI {
     require(itemSize > 0f) { "StarUI: $kind needs a positive item ${if (vertical) "height" else "width"} (got $itemSize)" }
     checkDslTarget()
+    val nodeSize = size.toNodeSize()
+    val shouldSnapHeight = vertical && fitWholeRows && nodeSize.height is BoundedAxis
+    val effectiveSize: BoundedSize = if (shouldSnapHeight && nodeSize.height is Axis.Exact) {
+        Size.mixed(nodeSize.width as BoundedAxis, Axis.Exact(snapToWholeRows(nodeSize.height.pixels, itemSize, spacing)))
+    } else size
     val overflow = if (vertical) Overflow.ScrollVertical else Overflow.ScrollHorizontal
     val slot = childSlot(kind, overflow)
-    val parts = containerParts(slot, size, overflow)
+    val parts = containerParts(slot, effectiveSize, overflow)
     val plugin = parts.plugin
+    val viewport = parts.nodePlugin.layoutEngine as? ViewportLayoutEngine
+    viewport?.snapHeight = if (shouldSnapHeight) { avail -> snapToWholeRows(avail, itemSize, spacing) } else null
     @Suppress("UNCHECKED_CAST")
     val engine = (plugin.layoutEngine as? LazyLayoutEngine<T>)?.takeIf { it.vertical == vertical }
         ?: LazyLayoutEngine<T>(plugin, vertical).also { plugin.layoutEngine = it }
     plugin.pausesOffscreenAdvance = true
-    engine.update(items, itemSize, spacing, keyOf)
-    parts.register(slot, size, modifier)
+    engine.update(items, itemSize, spacing, keyOf, shouldSnapHeight, parts.nodePlugin)
+    parts.register(slot, effectiveSize, modifier)
+    if (shouldSnapHeight) {
+        val host = parts.node
+        nodeFor(host).layout = { w, h ->
+            val snapped = snapToWholeRows(h, itemSize, spacing)
+            if (snapped != h) host.setSize(w, snapped)
+        }
+    }
 
     plugin.attachScope(kind, itemContent) {
         engine.rangeVersion.value   // read: the list rebuilds when the visible range moves
@@ -148,6 +193,7 @@ internal class LazyLayoutEngine<T>(private val plugin: StarUIPanelPlugin, val ve
     private var itemSize = 1f
     private var spacing = 0f
     private var keyOf: ((T) -> Any)? = null
+    private var fitWholeRows = false
 
     /** Bumped when the range to build changes; the list's builder reads it. */
     val rangeVersion = UIState(0)
@@ -163,9 +209,16 @@ internal class LazyLayoutEngine<T>(private val plugin: StarUIPanelPlugin, val ve
 
     private val stride get() = itemSize + spacing
 
-    fun update(newItems: List<T>, newItemSize: Float, newSpacing: Float, newKey: ((T) -> Any)?) {
+    fun update(
+        newItems: List<T>,
+        newItemSize: Float,
+        newSpacing: Float,
+        newKey: ((T) -> Any)?,
+        newFitWholeRows: Boolean,
+        hostPlugin: StarUIPanelPlugin
+    ) {
         val itemsChanged = newItems !== items
-        val geometryChanged = newItemSize != itemSize || newSpacing != spacing
+        val geometryChanged = newItemSize != itemSize || newSpacing != spacing || newFitWholeRows != fitWholeRows
         if (itemsChanged && newKey != null && anchorKey != null) {
             val index = newItems.indexOfFirst { newKey(it) == anchorKey }
             if (index >= 0) pendingOffset = index * (newItemSize + newSpacing) + anchorDelta
@@ -174,6 +227,12 @@ internal class LazyLayoutEngine<T>(private val plugin: StarUIPanelPlugin, val ve
         itemSize = newItemSize
         spacing = newSpacing
         keyOf = newKey
+        fitWholeRows = newFitWholeRows
+        if (geometryChanged) {
+            hostPlugin.laidOutH = Float.NaN
+            hostPlugin.forgetMeasure()
+            hostPlugin.requestLayout()
+        }
         if (itemsChanged || geometryChanged) plugin.requestLayout()
     }
 

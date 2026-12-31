@@ -90,10 +90,7 @@ Knights\ of\ Ludd.iml
 /.run
 .aider*
 
-# Agent skill build output (skill/build_skill.py)
-skill/starsector-starui/api/
-skill/starsector-starui/examples/
-skill/dist/
+# Python cache
 __pycache__/
 
 # Release zips (release.py)

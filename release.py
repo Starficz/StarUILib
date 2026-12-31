@@ -5,15 +5,17 @@ uploads an asset of that name (and is not marked as a GitHub prerelease, which "
     python release.py
 
 What goes in is the mod a player installs, nothing else: mod_info.json, the version file, LICENSE, README.md,
-CHANGELOG.md, icon.ico (the mod managers' icon), data/, jars/, licenses/ (the LGPL, GPL and CC0 texts) and src/.
-Left out: .idea, out/, docs/, skill/, native-smoke/, AGENTS.md and the build scripts.
+CHANGELOG.md, API.md, icon.ico (the mod managers' icon), data/, jars/, licenses/ (the LGPL, GPL and CC0 texts) and src/.
+Left out: .idea, out/, docs/, scripts/, native-smoke/, AGENTS.md, build.ps1 and release.py.
 
-The zip's jars/StarUILib.jar is the IntelliJ-built jar with the library's sources (src/org/starficz/starui,
-the KDoc) added next to its classes, so IDEs find the KDoc in the jar users already depend on. The committed jar is
-left as IntelliJ built it. The samples' sources stay out of the jar (they are in src/).
+The zip's jars/StarUILib.jar is the built jar with the library's sources (src/org/starficz/starui,
+the KDoc) added next to its classes, so IDEs find the KDoc in the jar users already depend on. The committed jar stays
+classes-only as built by build.ps1. The samples' sources stay out of the jar (they are in src/).
 
-Stops when a source file is newer than jars/StarUILib.jar: rebuild the jar in IntelliJ first.
+Stops when a source file is newer than jars/StarUILib.jar (rebuild with build.ps1 first) or when API.md is out
+of date (run python scripts/gen_api_signatures.py).
 """
+import importlib.util
 import io
 import json
 import os
@@ -23,7 +25,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 MOD_FOLDER = "StarUILib"
-FILES = ["mod_info.json", "staruilib.version", "LICENSE", "README.md", "CHANGELOG.md", "icon.ico"]
+FILES = ["mod_info.json", "staruilib.version", "LICENSE", "README.md", "CHANGELOG.md", "API.md", "icon.ico"]
 FOLDERS = ["data", "jars", "licenses", "src"]
 SKIP_DIRS = {"__pycache__", ".idea"}
 SKIP_SUFFIXES = (".tmp", ".pyc", ".iml")
@@ -53,7 +55,7 @@ def walk(folder):
 
 def check_jar_fresh(ci=False):
     if not os.path.isfile(JAR):
-        fail("jars/StarUILib.jar is missing: build it in IntelliJ")
+        fail("jars/StarUILib.jar is missing: build it with build.ps1")
     if ci:
         jar_commit = subprocess.check_output(
             ["git", "log", "-1", "--format=%H", "--", "jars/StarUILib.jar"], cwd=ROOT, text=True
@@ -72,7 +74,7 @@ def check_jar_fresh(ci=False):
     built = os.path.getmtime(JAR)
     newer = [p for p in walk("src") if p.endswith((".kt", ".java")) and os.path.getmtime(p) > built]
     if newer:
-        fail("%d source file(s) changed after jars/StarUILib.jar was built, e.g. %s: rebuild it in IntelliJ"
+        fail("%d source file(s) changed after jars/StarUILib.jar was built, e.g. %s: rebuild with build.ps1"
              % (len(newer), os.path.relpath(newer[0], ROOT)))
 
 
@@ -99,9 +101,21 @@ def jar_with_sources():
     return buf.getvalue(), count
 
 
+def check_api_fresh():
+    gen_path = os.path.join(ROOT, "scripts", "gen_api_signatures.py")
+    if not os.path.isfile(gen_path):
+        fail("missing scripts/gen_api_signatures.py")
+    spec = importlib.util.spec_from_file_location("gen_api_signatures", gen_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    if not mod.check():
+        fail("API.md is out of date: run python scripts/gen_api_signatures.py")
+
+
 def main():
     ci = "--ci" in sys.argv[1:]
     check_jar_fresh(ci=ci)
+    check_api_fresh()
     entries = [os.path.join(ROOT, f) for f in FILES]
     for f in entries:
         if not os.path.isfile(f):

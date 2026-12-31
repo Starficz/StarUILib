@@ -5,17 +5,21 @@ import com.fs.starfarer.api.ui.CustomPanelAPI
 import com.fs.starfarer.api.ui.LabelAPI
 import com.fs.starfarer.api.ui.UIComponentAPI
 import org.starficz.starui.Anchor
+import org.starficz.starui.components.Column
 import org.starficz.starui.components.CustomPanel
 import org.starficz.starui.components.LazyColumn
 import org.starficz.starui.components.LazyRow
+import org.starficz.starui.components.Spacer
 import org.starficz.starui.components.Text
 import org.starficz.starui.modifier.anchor
 import org.starficz.starui.modifier.background
 import org.starficz.starui.modifier.Modifier
 import org.starficz.starui.Size
+import org.starficz.starui.StarUITesting
 import org.starficz.starui.UIState
 import org.starficz.starui.vanilla.children
 import org.starficz.starui.components.scrollPanel
+import org.starficz.starui.window.showDialog
 import java.awt.Color
 
 private fun lazyAt(x: Float, y: Float) = Modifier.anchor(Anchor.inside.topLeft.ofParent(x, y))
@@ -115,6 +119,87 @@ fun registerLazyListTests() {
         val row = list.children.firstOrNull { r -> (r as? CustomPanelAPI)?.children?.any { (it as? LabelAPI)?.text == "200" } == true }
         expect(row != null, "scrolled to item 200: it exists")
         if (row != null) near(row.relLeft(list), 200 * 54f, "at its place")
+        screenshot("final")
+    }
+
+    StarUITestSuite.group("lazy-column-fit-whole-rows") {
+        val items = (0 until 50).map { LazyItem(it, "Row $it") }
+
+        // 1. Exact height with spacing: 160 px with itemHeight=24, spacing=4 -> 5 rows = 5*24 + 4*4 = 136 px
+        val exactList = root.LazyColumn(
+            items, Size.exact(260f, 160f), lazyAt(40f, 40f).background(Color(30, 30, 40)),
+            itemHeight = 24f, spacing = 4f, key = { it.id }, fitWholeRows = true
+        ) { item -> Text(item.name, modifier = lazyStripe(item.id)) }
+        frame(); frame()
+        val exactSp = exactList.scrollPanel!!
+        near(exactSp.h, 136f, "Exact LazyColumn(fitWholeRows=true) snaps viewport height to 5 whole rows (136 px)")
+        // Scroll to the very bottom: yOffset clamps strictly to contentHeight - snappedViewportHeight (1396 - 136 = 1260),
+        // and once vanilla's scroll easing finishes, Row 49's bottom sits flush with the snapped viewport bottom.
+        exactSp.scrollToY(100000f)
+        near(exactSp.yOffset, 50 * 24f + 49 * 4f - 136f, "scrollToY clamps to contentHeight - snappedViewportHeight (1260 px)")
+        frame(180); frame()
+        val lastRow = exactList.rowShowing("Row 49")
+        expect(lastRow != null, "scrolling to bottom materializes Row 49")
+        if (lastRow != null) {
+            near(lastRow.position.y, exactSp.position.y, "Row 49 bottom sits flush with snapped viewport bottom", tolerance = 1.01f)
+        }
+
+        // 2. FillMax inside Column alongside a dynamic sibling (verifies snapped height survives clean re-commits)
+        val headerLabel = UIState("Header")
+        lateinit var fillList: CustomPanelAPI
+        root.Column(Size.exact(260f, 200f), lazyAt(330f, 40f).background(Color(25, 25, 35)), spacing = 8f) {
+            Spacer(Size.exact(260f, 30f), Modifier.background(Color(50, 50, 70)))
+            Text(headerLabel.value)
+            fillList = LazyColumn(
+                items, Size.fillMaxSize(),
+                itemHeight = 24f, spacing = 4f, key = { it.id }, fitWholeRows = true
+            ) { item -> Text(item.name, modifier = lazyStripe(item.id)) }
+        }
+        frame(); frame()
+        val fillSp = fillList.scrollPanel!!
+        val initialFillH = fillSp.h
+        expect(initialFillH > 0f && ((initialFillH + 4f) % 28f) < 0.01f,
+            "FillMax LazyColumn in Column snaps to n*24 + (n-1)*4 (got $initialFillH)")
+        headerLabel.value = "Updated header"
+        frame(); frame()
+        near(fillSp.h, initialFillH, "FillMax LazyColumn keeps snapped height after sibling rebuild")
+
+        // 3. n == 0 (available height < itemHeight) and empty items list
+        val tinyList = root.LazyColumn(
+            items, Size.exact(200f, 12f), lazyAt(40f, 240f),
+            itemHeight = 24f, fitWholeRows = true
+        ) { item -> Text(item.name) }
+        val emptyList = root.LazyColumn(
+            emptyList<LazyItem>(), Size.exact(200f, 160f), lazyAt(260f, 240f),
+            itemHeight = 24f, spacing = 4f, fitWholeRows = true
+        ) { item -> Text(item.name) }
+        frame(); frame()
+        near(tinyList.scrollPanel!!.h, 0f, "n == 0 snaps viewport height to 0 without negative height")
+        near(emptyList.scrollPanel!!.h, 136f, "empty LazyColumn(fitWholeRows=true) still snaps cleanly to 136 px")
+        expect(emptyList.children.isEmpty(), "empty LazyColumn builds zero rows")
+
+        // 4. FillMax inside Dialog
+        StarUITesting.windowHost = root
+        StarUITesting.instantAnimations = true
+        try {
+            lateinit var dlgList: CustomPanelAPI
+            val dlg = showDialog(Size.exact(400f, 200f), confirmText = "Close") {
+                Column(Size.fillMaxSize(), spacing = 8f) {
+                    Spacer(Size.exact(400f, 20f))
+                    dlgList = LazyColumn(
+                        items, Size.fillMaxSize(),
+                        itemHeight = 24f, spacing = 0f, key = { it.id }, fitWholeRows = true
+                    ) { item -> Text(item.name, modifier = lazyStripe(item.id)) }
+                }
+            }
+            frame(10)
+            // Available = 200 - 20 - 8 = 172 -> floor(172 / 24) = 7 -> 168 px
+            near(dlgList.scrollPanel!!.h, 168f, "FillMax LazyColumn inside Dialog snaps 172 px room to 7 rows (168 px)")
+            dlg.cancel()
+            frame()
+        } finally {
+            StarUITesting.reset()
+        }
         screenshot("final")
     }
 }

@@ -16,6 +16,12 @@ internal interface LayoutEngine {
      * rule made of it; null when [measure] already returns that. A scrolling container sizes its content from it.
      */
     val contentSize: Pair<Float, Float>? get() = null
+
+    /** Whether [measure] changes when a scrolling container's content width grows past its viewport width. */
+    val remeasuresOnWidthGrowth: Boolean get() = true
+
+    /** Whether [measure] changes when a scrolling container's content height grows past its viewport height. */
+    val remeasuresOnHeightGrowth: Boolean get() = true
 }
 
 // ==========================================

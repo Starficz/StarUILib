@@ -1,6 +1,7 @@
 package org.starficz.staruisamples.showcase
 
 import com.fs.starfarer.api.impl.codex.CodexDataV2
+import org.lwjgl.input.Keyboard
 import org.starficz.starui.*
 import org.starficz.starui.components.*
 import org.starficz.starui.modifier.*
@@ -150,6 +151,23 @@ private val dialogs = Page("Windows", "Dialogs",
             showDialog(Size.mixed(Axis.Exact(380f), Axis.WrapContent), confirmText = "Close", static = DialogStatic.None,
                 codexEntryId = CodexDataV2.getShipEntryId("onslaught")) {
                 Text("No static. F2 opens the Onslaught's codex entry.", Size.fillMaxWidth())
+            }
+        }
+        // end snippet
+    }
+
+    card("Footer actions", "dialog-footer-left",
+        "footerLeft places secondary actions on the bottom-left of the 25 px footer row, inheriting ORBITRON_20, TL_BR, and 25 px-compatible padding to match Confirm and Cancel.") {
+        // snippet: dialog-footer-left
+        Button("Configure autofit") {
+            showDialog(Size.mixed(Axis.Exact(520f), Axis.WrapContent), confirmText = "Confirm", cancelText = "Cancel",
+                onConfirm = { showToast("Autofit applied") },
+                footerLeft = {
+                    Button("Auto-assign", shortcut = Keyboard.KEY_Q) {
+                        showToast("Auto-assigned")
+                    }
+                }) {
+                Text("Apply the selected autofit loadout, or auto-assign free ordnance points first.", Size.fillMaxWidth())
             }
         }
         // end snippet

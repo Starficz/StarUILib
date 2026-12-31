@@ -16,6 +16,17 @@ private val wide = UIState(false)
 // snippet: overflow-lines
 private val lines = UIState(3)
 // end snippet
+// snippet: overflow-gutter
+private val reserveGutter = UIState(true)
+// end snippet
+// snippet: flow-row
+private val flowTags = listOf(
+    "Defenses", "Engines", "Fighters", "Logistics", "Phase",
+    "Requires Dock", "Shields", "Special", "Support", "Weapons"
+)
+private val flowTagStates = flowTags.associateWith { UIState(true) }
+private val flowTagGroup = FilterGroup()
+// end snippet
 // snippet: holo-state
 private val holoOpen = UIState(true)
 private val holoPage = UIState(0)
@@ -90,6 +101,19 @@ private val columnsAndRows = Page("Layout", "Column and Row",
         }
         // end snippet
     }
+
+    card("Wrapping chip bank (FlowRow)", "flow-row",
+        "FlowRow wraps children left to right across lines when they exceed the available width, keeping all chips flat in one scope.") {
+        // snippet: flow-row
+        FlowRow(Size.fillMaxWidth(), Modifier.background(INSET).padding(4f), spacing = 3f) {
+            for (tag in flowTags) key(tag) {
+                AreaCheckbox(tag, flowTagStates[tag]!!, buttonGroup = flowTagGroup)
+            }
+        }
+        val active = flowTags.filter { flowTagStates[it]!!.value }
+        Text(if (active.size == flowTags.size) "All types" else active.joinToString(", "), color = VanillaColors.gray)
+        // end snippet
+    }
 }
 
 private val boxes = Page("Layout", "Box and anchors",
@@ -133,10 +157,11 @@ private val boxes = Page("Layout", "Box and anchors",
     }
 
     card("Next to another component", "anchor-sibling",
-        "above, below, leftOf and rightOf a sibling, lined up on an edge or the centre; previousComponent is the one before.") {
+        "above, below, leftOf and rightOf a sibling, lined up on an edge or the centre; inside.*.ofSibling overlays a sibling directly; previousComponent is the one before.") {
         // snippet: anchor-sibling
         CustomPanel(Size.fillMaxWidth(height = 120f), Modifier.background(INSET)) {
             val hub = Spacer(Size.exact(70f, 24f), Modifier.anchor(Anchor.inside.center.ofParent()).background(TILE))
+            Spacer(Size.exact(6f, 6f), Modifier.anchor(Anchor.inside.topRight.ofSibling(hub, 2f, 2f)).background(VanillaColors.highlight))
             Text("above", modifier = Modifier.anchor(Anchor.above.sibling(hub).matchingCenter(4f)))
             Text("below, right edge", modifier = Modifier.anchor(Anchor.below.sibling(hub).matchingRightEdge(4f)))
             Text("leftOf", modifier = Modifier.anchor(Anchor.leftOf.sibling(hub).matchingCenter(6f)))
@@ -337,6 +362,24 @@ private val overflow = Page("Layout", "Overflow",
         }
         // end snippet
     }
+
+    card("Scrollbar gutter", "overflow-gutter",
+        "ScrollTheme.reserveScrollbarSpace insets scrolling content by ScrollTheme.SCROLLBAR_GUTTER (10 px) so right-aligned text stays clear of the scrollbar thumb.") {
+        // snippet: overflow-gutter
+        Checkbox("Reserve scrollbar space", bind = reserveGutter)
+        val scroll = StarUITheme.current.scroll.copy(reserveScrollbarSpace = reserveGutter.value)
+        Theme(StarUITheme.current.copy(scroll = scroll)) {
+            Column(Size.fillMaxWidth(height = 96f), Modifier.background(INSET).padding(4f), spacing = 2f,
+                overflow = Overflow.ScrollVertical) {
+                for (i in 1..12) Row(Size.fillMaxWidth(), Modifier.background(TILE).padding(horizontal = 4f, vertical = 1f)) {
+                    Text("Hull $i")
+                    FlexSpacer()
+                    Text("${i * 5} DP", color = VanillaColors.highlight)
+                }
+            }
+        }
+        // end snippet
+    }
 }
 
 private val sections = Page("Layout", "Sections and dividers",
@@ -362,6 +405,21 @@ private val sections = Page("Layout", "Sections and dividers",
                 borderColor = VanillaColors.bright, spacing = 1f) {
                 Text("background, border")
                 Text("spacing = 1", color = VanillaColors.gray)
+            }
+        }
+        // end snippet
+    }
+
+    card("Fixed-height section", "section-exact",
+        "An exact or fill height bounds the section body so scrolling lists and FlexSpacer footers pin to the bottom.") {
+        // snippet: section-exact
+        Section("Fixed card", Size.exact(240f, 120f)) {
+            Text("Bounded body height", color = VanillaColors.gray)
+            FlexSpacer()
+            Row(Size.fillMaxWidth()) {
+                Text("Pinned footer", color = VanillaColors.highlight)
+                FlexSpacer()
+                Button("Action") { }
             }
         }
         // end snippet

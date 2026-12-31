@@ -37,6 +37,10 @@ enum class AxisOverflow { Visible, Clip, Scroll }
  *   content (at least the visible size), so backgrounds and dividers reach the far edge.
  * - **On a clipping axis**, the children are bounded by the container, as without overflow; anything bigger is cut.
  * - **A wrapping axis never overflows**: the container grows with its children, so its overflow has no effect there.
+ * - **Overlay scrollbars**: vanilla's vertical scrollbar draws over the right edge (`3 px` idle, expanding to `~10 px`
+ *   on hover). For full-width rows, right-aligned columns, or pinned headers above a scrolling body, either enable
+ *   `ScrollTheme(reserveScrollbarSpace = true)` via [Theme][org.starficz.starui.components.Theme] (which statically
+ *   insets the content by [ScrollTheme.SCROLLBAR_GUTTER]) or add `Modifier.padding(right = ScrollTheme.SCROLLBAR_GUTTER)`.
  *
  * @property horizontal what happens to children that are too wide
  * @property vertical what happens to children that are too tall
@@ -71,7 +75,13 @@ data class Overflow(val horizontal: AxisOverflow, val vertical: AxisOverflow) {
         val Visible = Overflow(AxisOverflow.Visible, AxisOverflow.Visible)
         /** Children are cut at the container's edges. */
         val Clip = Overflow(AxisOverflow.Clip, AxisOverflow.Clip)
-        /** Scrolls up and down, and cuts anything too wide: a list. */
+        /**
+         * Scrolls up and down, and cuts anything too wide: a list.
+         *
+         * Vanilla's vertical scrollbar overlays the right edge (`~10 px` wide on hover); use
+         * `ScrollTheme(reserveScrollbarSpace = true)` or `Modifier.padding(right = ScrollTheme.SCROLLBAR_GUTTER)` so
+         * full-width rows and right-aligned text stay clear of the thumb.
+         */
         val ScrollVertical = Overflow(AxisOverflow.Clip, AxisOverflow.Scroll)
         /** Scrolls left and right, and cuts anything too tall: a strip of cards. */
         val ScrollHorizontal = Overflow(AxisOverflow.Scroll, AxisOverflow.Clip)

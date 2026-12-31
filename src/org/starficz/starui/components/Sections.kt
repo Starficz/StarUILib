@@ -81,11 +81,16 @@ fun UIPanelAPI.Section(
     borderColor: Color = StarUITheme.current.section.borderColor ?: VanillaColors.dark,
     builder: (@StarUIDsl CustomPanelAPI).() -> Unit = {}
 ): CustomPanelAPI {
-    val fillsHeight = size.toNodeSize().height is Axis.FillMax
+    val nodeSize = size.toNodeSize()
+    val boundedWidth = nodeSize.width is BoundedAxis
+    val boundedHeight = nodeSize.height is BoundedAxis
     return Column(size, Modifier.background(backgroundColor).border(borderColor) then modifier) {
         if (title != null) SectionHeading(title)
         Column(
-            size = if (fillsHeight) Size.fillMaxSize() else Size.fillMaxWidth(),
+            size = Size.mixed(
+                if (boundedWidth) Axis.FillMax() else Axis.WrapContent,
+                if (boundedHeight) Axis.FillMax() else Axis.WrapContent
+            ),
             modifier = Modifier.padding(contentPadding),
             spacing = spacing,
             builder = builder

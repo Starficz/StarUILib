@@ -3,9 +3,11 @@ package org.starficz.starui.modifier
 import com.fs.starfarer.api.Global
 import com.fs.starfarer.api.ui.ButtonAPI
 import com.fs.starfarer.api.ui.TooltipMakerAPI
+import com.fs.starfarer.api.ui.UIComponentAPI
 import org.lazywizard.lazylib.opengl.ColorUtils
 import org.lwjgl.opengl.GL11
 import org.starficz.starui.runtime.StarUIPanelPlugin
+import org.starficz.starui.runtime.nodeOf
 import org.starficz.starui.StarUIDsl
 import org.starficz.starui.vanilla.*
 import java.awt.Color
@@ -21,11 +23,19 @@ import java.awt.Color
  * @param width the width of the tooltip
  * @param location where the tooltip shows, relative to the component
  * @param margin the gap between the component and the tooltip, or `null` for vanilla's
+ * @param bgAlpha the opacity of the tooltip's background (`0f` to `1f`), or `null` for vanilla's default (`0.85f`)
  */
-fun Modifier.tooltip(text: String, width: Float = 300f, location: TooltipMakerAPI.TooltipLocation = TooltipMakerAPI.TooltipLocation.ABOVE, margin: Float? = null) = this.then {
-    it.actual.addTooltip(location, width, margin) { tm -> tm.addPara(text, 0f) }
-    (it.actual as? ButtonAPI)?.setShowTooltipWhileInactive(true)
-    StarUIPanelPlugin.getOrCreate(it.actual).noteTooltipApplied()
+fun Modifier.tooltip(
+    text: String,
+    width: Float = 300f,
+    location: TooltipMakerAPI.TooltipLocation = TooltipMakerAPI.TooltipLocation.ABOVE,
+    margin: Float? = null,
+    bgAlpha: Float? = null
+) = this.then {
+    val target = it.actual
+    target.applyStarUITooltip(location, width, margin, bgAlpha, recreateEveryFrame = false) { tm -> tm.addPara(text, 0f) }
+    (target as? ButtonAPI)?.setShowTooltipWhileInactive(true)
+    StarUIPanelPlugin.getOrCreate(target).noteTooltipApplied()
 }
 
 /**
@@ -34,6 +44,12 @@ fun Modifier.tooltip(text: String, width: Float = 300f, location: TooltipMakerAP
  *
  * On a button it also shows while the button is disabled, where vanilla says why an action is blocked.
  *
+ * Note on vanilla's `TooltipMakerAPI.addPara` overloads: for a literal coloured paragraph (especially live game text
+ * that may contain `%`), call `addPara(text, color, pad)` (colour before pad: does not run `String.format` and sets
+ * the paragraph's text colour). Calling `addPara(format, pad, hlColor, vararg highlights)` (pad before colour) always
+ * passes the first string through `String.format` even with zero highlights (crashing on unescaped `%`) and sets only
+ * the highlight colour, not the body text colour.
+ *
  * ```kotlin
  * Modifier.tooltip { addPara("Costs %s supplies.", 0f, VanillaColors.highlight, "100") }
  * ```
@@ -41,12 +57,63 @@ fun Modifier.tooltip(text: String, width: Float = 300f, location: TooltipMakerAP
  * @param width the width of the tooltip
  * @param location where the tooltip shows, relative to the component
  * @param margin the gap between the component and the tooltip, or `null` for vanilla's
+ * @param bgAlpha the opacity of the tooltip's background (`0f` to `1f`), or `null` for vanilla's default (`0.85f`)
  * @param builder fills the tooltip
  */
-fun Modifier.tooltip(width: Float = 300f, location: TooltipMakerAPI.TooltipLocation = TooltipMakerAPI.TooltipLocation.ABOVE, margin: Float? = null, builder: (@StarUIDsl TooltipMakerAPI).() -> Unit) = this.then {
-    it.actual.addTooltip(location, width, margin) { tm -> tm.builder() }
-    (it.actual as? ButtonAPI)?.setShowTooltipWhileInactive(true)
-    StarUIPanelPlugin.getOrCreate(it.actual).noteTooltipApplied()
+fun Modifier.tooltip(
+    width: Float = 300f,
+    location: TooltipMakerAPI.TooltipLocation = TooltipMakerAPI.TooltipLocation.ABOVE,
+    margin: Float? = null,
+    bgAlpha: Float? = null,
+    builder: (@StarUIDsl TooltipMakerAPI).() -> Unit
+) = this.then {
+    val target = it.actual
+    target.applyStarUITooltip(location, width, margin, bgAlpha, recreateEveryFrame = true) { tm -> tm.builder() }
+    (target as? ButtonAPI)?.setShowTooltipWhileInactive(true)
+    StarUIPanelPlugin.getOrCreate(target).noteTooltipApplied()
+}
+
+@Deprecated(message = "Binary compatibility", level = DeprecationLevel.HIDDEN)
+fun Modifier.tooltip(
+    width: Float = 300f,
+    location: TooltipMakerAPI.TooltipLocation = TooltipMakerAPI.TooltipLocation.ABOVE,
+    margin: Float? = null,
+    builder: (@StarUIDsl TooltipMakerAPI).() -> Unit
+): Modifier = tooltip(width = width, location = location, margin = margin, bgAlpha = null, builder = builder)
+
+/**
+ * Attaches a lazily created vanilla `StandardTooltipV2` (such as a skill or fleet member tooltip) to the component,
+ * cached across rebuilds by [key].
+ *
+ * While [key] is non-null and equals the previous build's key, [create] is not called again and the live tooltip stays
+ * attached without flickering under the cursor (changes to [location], [margin] or [bgAlpha] update in place). Pass
+ * `null` for [key] to recreate the tooltip on every build.
+ *
+ * On a button it also shows while the button is disabled, and the tooltip is detached cleanly when the component is
+ * removed or disposed.
+ *
+ * @param key the cache key identifying this tooltip's inputs, or `null` to recreate on every build
+ * @param location where the tooltip shows, relative to the component
+ * @param margin the gap between the component and the tooltip, or `null` for vanilla's
+ * @param bgAlpha the opacity of the tooltip's background (`0f` to `1f`), or `null` to keep the tooltip's own
+ * @param create builds the vanilla `StandardTooltipV2` component on cache miss
+ */
+fun Modifier.vanillaTooltip(
+    key: Any?,
+    location: TooltipMakerAPI.TooltipLocation = TooltipMakerAPI.TooltipLocation.ABOVE,
+    margin: Float? = null,
+    bgAlpha: Float? = null,
+    create: () -> UIComponentAPI
+) = this.then {
+    val target = it.actual
+    val record = nodeOf(target)?.tooltipRecord
+    val currentTip = if (key != null && record != null && record.starUITooltip == null && record.vanillaKey == key && target.hasTooltip()) {
+        record.activeTooltipRef?.get()
+    } else null
+    val tip = currentTip ?: create()
+    target.applyVanillaTooltip(tip, location, margin, bgAlpha, key = key)
+    (target as? ButtonAPI)?.setShowTooltipWhileInactive(true)
+    StarUIPanelPlugin.getOrCreate(target).noteTooltipApplied()
 }
 
 // --- Convenience Rendering ---
@@ -55,13 +122,32 @@ fun Modifier.tooltip(width: Float = 300f, location: TooltipMakerAPI.TooltipLocat
  *
  * @param color color to paint background with
  */
-fun Modifier.background(color: Color) = onRenderBelow { alphaMult ->
-    GL11.glDisable(GL11.GL_TEXTURE_2D)
-    GL11.glEnable(GL11.GL_BLEND)
-    GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
-    ColorUtils.glColor(color, alphaMult, false)
-    GL11.glRectf(left, bottom, right, top)
-    GL11.glEnable(GL11.GL_TEXTURE_2D)
+fun Modifier.background(color: Color) = then {
+    StarUIPanelPlugin.getOrCreate(it.actual).backgroundColor = color
+}
+
+/**
+ * Draws a smooth hover fill in [color] behind the content (above [background]) while the cursor is over the component
+ * and it is enabled, with zero scope rebuilds (50 ms fade-in / 250 ms fade-out, matching vanilla buttons).
+ *
+ * @param color the fill colour drawn at full hover brightness
+ */
+fun Modifier.hoverBackground(color: Color = VanillaColors.dark.withAlpha(140)) = then {
+    StarUIPanelPlugin.getOrCreate(it.actual).hoverBackgroundColor = color
+}
+
+/**
+ * Draws a smooth hover outline of [width] pixels in [color] over the component's edge while the cursor is over it and
+ * it is enabled, with zero scope rebuilds. Unlike [border], this is a visual overlay and does not reserve padding or
+ * shift layout.
+ *
+ * @param color the outline colour drawn at full hover brightness
+ * @param width the thickness of the outline, in pixels
+ */
+fun Modifier.hoverBorder(color: Color = VanillaColors.bright, width: Float = 1f) = then {
+    val plugin = StarUIPanelPlugin.getOrCreate(it.actual)
+    plugin.hoverBorderColor = color
+    plugin.hoverBorderWidth = width
 }
 
 /**

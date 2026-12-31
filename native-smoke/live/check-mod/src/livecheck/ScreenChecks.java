@@ -119,6 +119,14 @@ public final class ScreenChecks {
             checkTab(c, CoreUITabId.CARGO, 3, "in a dialog");
             c.shot("screens-dialog-cargo");
         });
+        steps.add(c -> {
+            c.key("ESC");
+            c.frames(20);
+        });
+        steps.add(c -> {
+            c.keepDialog(false);
+            c.frames(20);
+        });
 
         return steps;
     }

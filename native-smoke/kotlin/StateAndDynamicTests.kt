@@ -353,6 +353,64 @@ fun registerDynamicTests() {
         val err = thrown { reactive.inject("test:bad") { } }
         expect(err is IllegalStateException && err.message?.contains("inject") == true, "inject on a reactive container throws (got $err)")
 
+        // ---- z-order placements: local Bottom (no ancestor sinking), Below, Above, clearChildren lambda, fallback ----
+        val underSub = vanillaPanel(40f, 40f, 380f, 40f)
+        val subHost = vanillaPanel(200f, 80f, 380f, 40f)
+        val overSub = vanillaPanel(40f, 40f, 380f, 40f)
+        val s1 = vanillaPanel(40f, 20f, 0f, 0f, into = subHost)
+        val s2 = vanillaPanel(40f, 20f, 50f, 0f, into = subHost)
+        val s3 = vanillaPanel(40f, 20f, 100f, 0f, into = subHost)
+        val rootIdxBefore = root.children.indexOf(subHost)
+        expect(root.children.indexOf(underSub) < rootIdxBefore && rootIdxBefore < root.children.indexOf(overSub),
+            "subHost starts between underSub and overSub in root")
+
+        val bottomInj = subHost.inject("test:local-bottom", placement = InjectPlacement.Bottom) { Spacer(Size.exact(10f, 10f)) }
+        expect(subHost.children.first() === bottomInj, "InjectPlacement.Bottom places container first in subHost")
+        expect(root.children.indexOf(subHost) == rootIdxBefore,
+            "InjectPlacement.Bottom does NOT sink subHost among root's siblings (${root.children.indexOf(subHost)} vs $rootIdxBefore)")
+
+        val belowS2 = subHost.inject("test:below-s2", placement = InjectPlacement.Below(s2)) { Spacer(Size.exact(10f, 10f)) }
+        expect(subHost.children.indexOf(belowS2) == subHost.children.indexOf(s2) - 1,
+            "InjectPlacement.Below(s2) inserts immediately below s2")
+
+        val aboveS2 = subHost.inject("test:above-s2", placement = InjectPlacement.Above(s2)) { Spacer(Size.exact(10f, 10f)) }
+        expect(subHost.children.indexOf(aboveS2) == subHost.children.indexOf(s2) + 1,
+            "InjectPlacement.Above(s2) inserts immediately above s2")
+        expect(subHost.children == listOf(bottomInj, s1, belowS2, s2, aboveS2, s3),
+            "exact z-order inside subHost matches Bottom / Below / Above")
+
+        // Lambda form re-resolves rebuilt sibling after clearChildren() + refill
+        val lambdaHost = vanillaPanel(200f, 60f, 380f, 140f)
+        var targetTag = "second"
+        fun addNamed(name: String): CustomPanelAPI =
+            Global.getSettings().createCustom(30f, 20f, null).also { it.position.inTL(0f, 0f); lambdaHost.addComponent(it); it.addComponent(Global.getSettings().createLabel(name, com.fs.starfarer.api.ui.Fonts.DEFAULT_SMALL)) }
+        val origFirst = addNamed("first")
+        val origSecond = addNamed("second")
+        val origThird = addNamed("third")
+        fun findByLabel(h: UIPanelAPI, name: String): UIComponentAPI? =
+            h.children.firstOrNull { (it as? UIPanelAPI)?.children?.any { c -> (c as? LabelAPI)?.text == name } == true }
+        val dynBelow = lambdaHost.inject("test:dyn-below", placement = InjectPlacement.Below { h -> findByLabel(h, targetTag) }) {
+            Spacer(Size.exact(10f, 10f))
+        }
+        expect(lambdaHost.children == listOf(origFirst, dynBelow, origSecond, origThird), "initial lambda Below placement")
+
+        lambdaHost.clearChildren()
+        val newFirst = addNamed("first")
+        val newSecond = addNamed("second")
+        val newThird = addNamed("third")
+        frame()
+        val rebuiltBelow = lambdaHost.injection("test:dyn-below")
+        expect(rebuiltBelow != null && rebuiltBelow !== dynBelow, "lambda Below injection rebuilt after clearChildren")
+        expect(lambdaHost.children == listOf(newFirst, rebuiltBelow, newSecond, newThird),
+            "lambda Below re-resolved the new sibling after clearChildren + refill")
+
+        // Missing / null sibling falls back cleanly to Top
+        val orphan = Global.getSettings().createCustom(10f, 10f, null)
+        val fallbackNull = lambdaHost.inject("test:fallback-null", placement = InjectPlacement.Below { null }) { Spacer(Size.exact(8f, 8f)) }
+        expect(lambdaHost.children.last() === fallbackNull, "null sibling falls back to Top")
+        val fallbackMissing = lambdaHost.inject("test:fallback-missing", placement = InjectPlacement.Above(orphan)) { Spacer(Size.exact(8f, 8f)) }
+        expect(lambdaHost.children.last() === fallbackMissing, "absent sibling falls back to Top")
+
         frame()
         screenshot("final")
     }

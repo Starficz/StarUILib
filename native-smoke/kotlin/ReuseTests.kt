@@ -4,6 +4,7 @@
 
 import com.fs.starfarer.api.Global
 import com.fs.starfarer.api.ui.*
+import org.lwjgl.input.Keyboard
 import org.starficz.starui.Anchor
 import org.starficz.starui.components.*
 import org.starficz.starui.modifier.anchor
@@ -224,6 +225,53 @@ fun registerReuseTests() {
         near(sp.yOffset, 200f, "and the scroll position survives the content rebuild")
         expect(list.children.size == 25, "25 rows (${list.children.size})")
         frame()
+        screenshot("final")
+    }
+
+    StarUITestSuite.group("reuse-button-shortcut") {
+        val tick = UIState(0)
+        val labelText = UIState("Confirm")
+        val inlineLabel = UIState("Add")
+        lateinit var btn: ButtonAPI
+        lateinit var inlineBtn: ButtonAPI
+        root.Column(Size.wrapContent(), origin(40f, 40f).background(REUSE_BG), spacing = 6f) {
+            Text("tick ${tick.value}")
+            btn = Button(labelText.value, shortcut = Keyboard.KEY_G) {}
+            inlineBtn = Button(inlineLabel.value, shortcut = Keyboard.KEY_A, shortcutPutLast = false) {}
+        }
+        frame()
+        val firstBtn = btn
+        val firstWidth = btn.w
+        val firstInlineBtn = inlineBtn
+        val addWidth = inlineBtn.w
+        expect(btn.text == "Confirm [G]", "initial shortcut button shows [G] suffix (${btn.text})")
+        expect(inlineBtn.text == "Add", "shortcutPutLast = false underlines inline without appending [A] (${inlineBtn.text})")
+
+        // Unrelated scope rebuild: buttons reused in place, [G] suffix, inline underline and widths stay intact
+        tick.value = 1
+        frame()
+        expect(btn === firstBtn, "shortcut button is reused across scope rebuilds")
+        expect(btn.text == "Confirm [G]", "reused shortcut button retains [G] suffix (${btn.text})")
+        near(btn.w, firstWidth, "and keeps its wrapped width")
+        expect(inlineBtn === firstInlineBtn, "inline-shortcut button is reused across scope rebuilds")
+        expect(inlineBtn.text == "Add", "reused inline-shortcut button keeps 'Add' without [A] (${inlineBtn.text})")
+
+        // Logical text change: same ButtonAPI reused, [G] re-applied, wrap width grows
+        labelText.value = "Confirm (2)"
+        inlineLabel.value = "Load A"
+        frame()
+        expect(btn === firstBtn, "changing logical text reuses the same ButtonAPI")
+        expect(btn.text == "Confirm (2) [G]", "changing logical text preserves [G] suffix (${btn.text})")
+        expect(btn.w > firstWidth, "and updates wrapped width for the longer label (${btn.w} > $firstWidth)")
+        expect(inlineBtn === firstInlineBtn, "changing inline-shortcut text reuses the same ButtonAPI")
+        expect(inlineBtn.text == "Load A", "inline-shortcut text with 'A' keeps 'Load A' without [A] (${inlineBtn.text})")
+
+        // Inline shortcut falls back to appending [A] when the letter disappears from text
+        inlineLabel.value = "Remove"
+        frame()
+        expect(inlineBtn === firstInlineBtn, "switching to fallback suffix still reuses the same ButtonAPI")
+        expect(inlineBtn.text == "Remove [A]", "missing letter falls back to appending [A] (${inlineBtn.text})")
+        expect(inlineBtn.w > addWidth, "and updates wrapped width for fallback suffix (${inlineBtn.w} > $addWidth)")
         screenshot("final")
     }
 }

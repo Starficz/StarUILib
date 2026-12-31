@@ -16,8 +16,16 @@ private const val FILE = "InputPages.kt"
 // snippet: mouse
 private val lastMouse = UIState("Click, release, or click elsewhere")
 // end snippet
+// snippet: clickable-hover
+private val cardEnabled = UIState(true)
+private val cardClicks = UIState(0)
+// end snippet
 // snippet: keys-input
 private val lastKey = UIState("Press and hold any key")
+// end snippet
+// snippet: consume-input
+private val underClicks = UIState(0)
+private val underKeys = UIState(0)
 // end snippet
 // snippet: callbacks
 private val roomy = UIState(false)
@@ -42,6 +50,27 @@ private val mouseAndKeys = Page("Input and drawing", "Mouse and keys",
             .onClickRelease { lastMouse.value = "onClickRelease" }
             .onClickOutside { lastMouse.value = "onClickOutside" }) {
             Text(lastMouse.value, modifier = Modifier.align(Alignment.Center))
+        }
+        // end snippet
+    }
+
+    card("Clickable cards and rebuild-free hover", "clickable-hover",
+        "hoverBackground and hoverBorder fade smoothly with zero rebuilds; clickable adds vanilla LMB release semantics and audio.") {
+        // snippet: clickable-hover
+        Row(spacing = 10f, verticalAlignment = Alignment.CenterVertically) {
+            Checkbox("Enabled", bind = cardEnabled)
+            Row(
+                Size.exact(240f, 34f),
+                Modifier
+                    .background(INSET)
+                    .hoverBackground(VanillaColors.dark.withAlpha(150))
+                    .hoverBorder(VanillaColors.bright)
+                    .clickable(enabled = cardEnabled.value) { cardClicks.value++ }
+                    .padding(horizontal = 10f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Custom card (${cardClicks.value})", color = if (cardEnabled.value) VanillaColors.text else VanillaColors.gray)
+            }
         }
         // end snippet
     }
@@ -83,6 +112,23 @@ private val mouseAndKeys = Page("Input and drawing", "Mouse and keys",
             .onKeyHeld { repeats++ }
             .onKeyUp { event -> lastKey.value = "Up: ${Keyboard.getKeyName(event.eventValue)} after $repeats repeats" }) {
             Text(lastKey.value, modifier = Modifier.align(Alignment.Center))
+        }
+        // end snippet
+    }
+
+    card("Mouse-only input blocking", "consume-input",
+        "Modifier.consumeInput(mouse = true, keyboard = false) stops clicks, hover and wheel inside an overlay's bounds " +
+            "without swallowing keyboard shortcuts on panels behind or around it.") {
+        // snippet: consume-input
+        Box(Size.fillMaxWidth(height = 56f), Modifier.background(INSET)
+            .onClick { underClicks.value++ }
+            .onKeyDown { underKeys.value++ }) {
+            Text("Behind: ${underClicks.value} clicks, ${underKeys.value} keys",
+                modifier = Modifier.align(Alignment.CenterLeft).margin(left = 10f), color = VanillaColors.gray)
+            Box(Size.exact(170f, 36f), Modifier.align(Alignment.CenterRight).margin(right = 10f)
+                .background(TILE).border(VanillaColors.dark).consumeInput()) {
+                Text("Blocks mouse only", modifier = Modifier.align(Alignment.Center))
+            }
         }
         // end snippet
     }
